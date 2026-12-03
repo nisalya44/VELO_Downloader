@@ -3,7 +3,8 @@ import {
   BaseWindow,
   WebContentsView,
   type BaseWindowConstructorOptions,
-  type WebContents
+  type WebContents,
+  type WebPreferences
 } from 'electron'
 import { join } from 'node:path'
 import type { SecurityReport } from '@shared/types'
@@ -16,6 +17,20 @@ const TITLE_BAR_HEIGHT = 40
 const BACKGROUND = '#0A0A0F'
 const SHOW_FALLBACK_MS = 5000
 const MAX_RECOVERIES = 3
+
+/**
+ * Single source of truth for the trusted UI view's web preferences. The same object builds
+ * the view and feeds the diagnostics report, so the two cannot drift apart.
+ */
+const UI_WEB_PREFERENCES: WebPreferences = {
+  preload: join(__dirname, '../preload/index.js'),
+  contextIsolation: true,
+  nodeIntegration: false,
+  sandbox: true,
+  webSecurity: true,
+  spellcheck: false,
+  devTools: !app.isPackaged
+}
 
 /** Log-safe description of a URL: origin only, never paths or queries. */
 function describeUrl(raw: string): string {
@@ -74,17 +89,7 @@ export class AppWindow {
       ...frameOptions
     })
 
-    this.uiView = new WebContentsView({
-      webPreferences: {
-        preload: join(__dirname, '../preload/index.js'),
-        contextIsolation: true,
-        nodeIntegration: false,
-        sandbox: true,
-        webSecurity: true,
-        spellcheck: false,
-        devTools: !app.isPackaged
-      }
-    })
+    this.uiView = new WebContentsView({ webPreferences: UI_WEB_PREFERENCES })
 
     this.uiView.setBackgroundColor(BACKGROUND)
     this.win.contentView.addChildView(this.uiView)
@@ -123,12 +128,11 @@ export class AppWindow {
   }
 
   getSecurityReport(): SecurityReport {
-    // These values mirror the webPreferences configured for uiView above.
     return {
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      webSecurity: true
+      contextIsolation: UI_WEB_PREFERENCES.contextIsolation === true,
+      nodeIntegration: UI_WEB_PREFERENCES.nodeIntegration === true,
+      sandbox: UI_WEB_PREFERENCES.sandbox === true,
+      webSecurity: UI_WEB_PREFERENCES.webSecurity !== false
     }
   }
 
