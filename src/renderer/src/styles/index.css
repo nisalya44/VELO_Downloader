@@ -1,0 +1,59 @@
+@import "tailwindcss";
+
+@theme {
+  --color-velo-bg: #0a0a0f;
+  --color-velo-surface: #12121a;
+  --color-velo-card: #181823;
+  --color-velo-border: #272738;
+  --color-velo-text: #e7e7ee;
+  --color-velo-muted: #8b8ba3;
+  --color-velo-accent: #6d7cff;
+  --color-velo-accent-hover: #8794ff;
+  --color-velo-success: #34d399;
+  --color-velo-warning: #fbbf24;
+  --color-velo-danger: #f87171;
+  --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Cascadia Mono", Consolas, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  body {
+    margin: 0;
+    overflow: hidden;
+    background: var(--color-velo-bg);
+    color: var(--color-velo-text);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    user-select: none;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-velo-border);
+    border-radius: 8px;
+    border: 2px solid var(--color-velo-bg);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #3a3a52;
+  }
+}
+
+.app-drag {
+  -webkit-app-region: drag;
+}
+
+.app-no-drag {
+  -webkit-app-region: no-drag;
+}
