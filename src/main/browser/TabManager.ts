@@ -1,0 +1,431 @@
+import { randomUUID } from 'node:crypto'
+import { app, WebContentsView, type Input, type Session, type WebContents } from 'electron'
+import { MAX_TABS, type BrowserEvent, type BrowserState, type TabState } from '@shared/browser'
+import type { PageBounds } from '@shared/types'
+import type { LayoutController } from '../window/LayoutController'
+import type { InterceptedDownload } from './browserSession'
+import { PopupThrottle, isAllowedFrameNavigation, nextActiveAfterClose } from './browserRules'
+import { resolveAddressInput } from './UrlPolicy'
+
+/** What the TabManager needs from the application window. AppWindow implements this. */
+export interface BrowserHost {
+  addView(view: WebContentsView): void
+  removeView(view: WebContentsView): void
+  getContentSize(): { width: number; height: number }
+  setFullScreen(flag: boolean): void
+  sendToUi(event: BrowserEvent): void
+  focusUi(): void
+  onContentResized(listener: () => void): void
+}
+
+export interface TabManagerOptions {
+  host: BrowserHost
+  layout: LayoutController
+  session: Session
+  /** Phase 5 connects the download manager here. */
+  onDownloadRequested?: (info: InterceptedDownload, tabId: string | null) => void
+}
+
+interface TabRecord {
+  id: string
+  /** Created on the first navigation. A tab without a view shows the VELO start page in the UI. */
+  view: WebContentsView | null
+  title: string
+  url: string
+  loading: boolean
+  crashed: boolean
+  popupThrottle: PopupThrottle
+}
+
+const NOTICE_THROTTLE_MS = 2000
+const ERR_ABORTED = -3
+
+/**
+ * Owns every website view. It is the only place that creates or closes them, which keeps
+ * their lifecycle (and later the per-tab media detection and download source data) in one spot.
+ * Website views are sandboxed, have no preload script and share one persistent session.
+ */
+export class TabManager {
+  private readonly host: BrowserHost
+  private readonly layout: LayoutController
+  private readonly session: Session
+  private readonly onDownloadRequested: TabManagerOptions['onDownloadRequested']
+  private readonly tabs = new Map<string, TabRecord>()
+  private readonly unsubscribeLayout: () => void
+  private activeId: string
+  private fullscreenTabId: string | null = null
+  private emitQueued = false
+  private disposed = false
+  private lastNoticeAt = 0
+
+  constructor(options: TabManagerOptions) {
+    this.host = options.host
+    this.layout = options.layout
+    this.session = options.session
+    this.onDownloadRequested = options.onDownloadRequested
+
+    const first = this.createRecord()
+    this.tabs.set(first.id, first)
+    this.activeId = first.id
+
+    this.unsubscribeLayout = this.layout.onPageBoundsChanged(() => this.applyLayout())
+    this.host.onContentResized(() => this.applyLayout())
+  }
+
+  getState(): BrowserState {
+    const tabs: TabState[] = []
+    for (const record of this.tabs.values()) tabs.push(this.describe(record))
+    return { tabs, activeTabId: this.activeId, fullscreen: this.fullscreenTabId === this.activeId }
+  }
+
+  /** Which tab owns this WebContents? Detection and downloads use this to attribute data to the right tab. */
+  tabIdForWebContents(webContentsId: number): string | null {
+    for (const record of this.tabs.values()) {
+      const view = record.view
+      if (view !== null && !view.webContents.isDestroyed() && view.webContents.id === webContentsId) return record.id
+    }
+    return null
+  }
+
+  newTab(input?: string, options: { activate?: boolean } = {}): string | null {
+    if (this.disposed) return null
+    if (this.tabs.size >= MAX_TABS) {
+      this.notice(`Tab limit reached (${MAX_TABS}). Close a tab to open a new one.`)
+      return null
+    }
+    const record = this.createRecord()
+    this.tabs.set(record.id, record)
+    if (options.activate !== false) this.activeId = record.id
+    if (input !== undefined && input.trim() !== '') this.navigate(input, record.id)
+    this.applyLayout()
+    this.scheduleEmit()
+    return record.id
+  }
+
+  activateTab(id: string): void {
+    if (this.disposed || !this.tabs.has(id) || this.activeId === id) return
+    this.activeId = id
+    this.applyLayout()
+    this.scheduleEmit()
+  }
+
+  closeTab(id: string): void {
+    const record = this.tabs.get(id)
+    if (this.disposed || !record) return
+
+    const next = nextActiveAfterClose([...this.tabs.keys()], this.activeId, id)
+    if (this.fullscreenTabId === id) {
+      this.fullscreenTabId = null
+      this.host.setFullScreen(false)
+    }
+    this.destroyView(record)
+    this.tabs.delete(id)
+
+    if (next === null) {
+      // The window always keeps one tab, like other browsers.
+      const fresh = this.createRecord()
+      this.tabs.set(fresh.id, fresh)
+      this.activeId = fresh.id
+    } else {
+      this.activeId = next
+    }
+    this.applyLayout()
+    this.scheduleEmit()
+  }
+
+  /** Navigates a tab. The text can be an address, a search, or something blocked by the URL policy. */
+  navigate(input: string, tabId: string = this.activeId): void {
+    const record = this.tabs.get(tabId)
+    if (this.disposed || !record) return
+
+    const resolved = resolveAddressInput(input)
+    if (resolved.kind === 'blocked') {
+      this.notice(resolved.reason)
+      return
+    }
+    const view = this.ensureView(record)
+    record.crashed = false
+    record.title = ''
+    record.url = resolved.url
+    view.webContents.loadURL(resolved.url).catch(() => {
+      // Failures (offline, DNS, superseded navigation) are reported through did-fail-load.
+    })
+    this.applyLayout()
+    this.scheduleEmit()
+  }
+
+  goBack(): void {
+    const contents = this.activeContents()
+    if (contents?.navigationHistory.canGoBack()) contents.navigationHistory.goBack()
+  }
+
+  goForward(): void {
+    const contents = this.activeContents()
+    if (contents?.navigationHistory.canGoForward()) contents.navigationHistory.goForward()
+  }
+
+  reload(): void {
+    const record = this.tabs.get(this.activeId)
+    const contents = this.activeContents()
+    if (!record || !contents) return
+    record.crashed = false
+    contents.reload()
+    this.scheduleEmit()
+  }
+
+  stop(): void {
+    this.activeContents()?.stop()
+  }
+
+  /** Called by the session when a page tries to download a file. Phase 3 refuses; Phase 5 will accept. */
+  handleInterceptedDownload(info: InterceptedDownload, webContentsId: number | null): void {
+    const tabId = webContentsId === null ? null : this.tabIdForWebContents(webContentsId)
+    this.onDownloadRequested?.(info, tabId)
+    this.notice('This page tried to download a file. The download manager arrives in Phase 5, so nothing was saved.')
+  }
+
+  /** Closes every website view. Safe to call more than once. */
+  disposeAll(): void {
+    if (this.disposed) return
+    this.disposed = true
+    this.unsubscribeLayout()
+    if (this.fullscreenTabId !== null) {
+      this.fullscreenTabId = null
+      this.host.setFullScreen(false)
+    }
+    for (const record of this.tabs.values()) this.destroyView(record)
+    this.tabs.clear()
+  }
+
+  // ---------------------------------------------------------------- internals
+
+  private createRecord(): TabRecord {
+    return {
+      id: randomUUID(),
+      view: null,
+      title: '',
+      url: '',
+      loading: false,
+      crashed: false,
+      popupThrottle: new PopupThrottle()
+    }
+  }
+
+  private describe(record: TabRecord): TabState {
+    const contents = record.view !== null && !record.view.webContents.isDestroyed() ? record.view.webContents : null
+    return {
+      id: record.id,
+      title: this.titleFor(record),
+      url: record.url,
+      hasPage: record.view !== null,
+      loading: record.loading,
+      canGoBack: contents?.navigationHistory.canGoBack() ?? false,
+      canGoForward: contents?.navigationHistory.canGoForward() ?? false,
+      crashed: record.crashed
+    }
+  }
+
+  private titleFor(record: TabRecord): string {
+    if (record.title.trim() !== '') return record.title
+    if (record.url === '') return 'New Tab'
+    try {
+      return new URL(record.url).hostname || 'Loading...'
+    } catch {
+      return 'Loading...'
+    }
+  }
+
+  private activeContents(): WebContents | null {
+    const view = this.tabs.get(this.activeId)?.view
+    return view && !view.webContents.isDestroyed() ? view.webContents : null
+  }
+
+  private ensureView(record: TabRecord): WebContentsView {
+    if (record.view !== null) return record.view
+
+    const view = new WebContentsView({
+      webPreferences: {
+        session: this.session,
+        sandbox: true,
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+        allowRunningInsecureContent: false,
+        webviewTag: false,
+        safeDialogs: true,
+        spellcheck: false,
+        devTools: !app.isPackaged
+      }
+    })
+    view.setBackgroundColor('#FFFFFF')
+    view.setVisible(false)
+    record.view = view
+    this.wireContents(record, view)
+    this.host.addView(view)
+    return view
+  }
+
+  private wireContents(record: TabRecord, view: WebContentsView): void {
+    const contents = view.webContents
+    const live = (): boolean => record.view === view && !this.disposed
+    const change = (update: () => void): void => {
+      if (!live()) return
+      update()
+      this.scheduleEmit()
+    }
+
+    contents.on('page-title-updated', (_event, title) => change(() => (record.title = title)))
+    contents.on('did-start-loading', () => change(() => (record.loading = true)))
+    contents.on('did-stop-loading', () =>
+      change(() => {
+        record.loading = false
+        record.url = contents.getURL() || record.url
+      })
+    )
+    contents.on('did-navigate', (_event, url) =>
+      change(() => {
+        record.url = url
+        record.crashed = false
+      })
+    )
+    contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (isMainFrame) change(() => (record.url = url))
+    })
+    contents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
+      if (isMainFrame && errorCode !== ERR_ABORTED) change(() => (record.loading = false))
+    })
+    contents.on('render-process-gone', () =>
+      change(() => {
+        record.crashed = true
+        record.loading = false
+      })
+    )
+
+    // Websites may only open http and https pages (see browserRules). This covers links,
+    // scripts, server redirects and every sub-frame.
+    const veto = (details: { url: string; isMainFrame: boolean; preventDefault: () => void }): void => {
+      if (isAllowedFrameNavigation(details.url, details.isMainFrame)) return
+      details.preventDefault()
+      this.notice('Blocked a navigation to an address VELO does not open.')
+    }
+    contents.on('will-navigate', veto)
+    contents.on('will-frame-navigate', veto)
+    contents.on('will-redirect', veto)
+
+    // Pop-ups become tabs, but only a few at a time per page.
+    contents.setWindowOpenHandler((details) => {
+      if (isAllowedFrameNavigation(details.url, true)) {
+        if (record.popupThrottle.allow(Date.now())) {
+          this.newTab(details.url, { activate: details.disposition !== 'background-tab' })
+        } else {
+          this.notice('A page tried to open many tabs. The extra ones were blocked.')
+        }
+      }
+      return { action: 'deny' }
+    })
+
+    contents.on('enter-html-full-screen', () => {
+      if (!live()) return
+      this.fullscreenTabId = record.id
+      this.host.setFullScreen(true)
+      this.applyLayout()
+      this.scheduleEmit()
+    })
+    contents.on('leave-html-full-screen', () => {
+      if (!live() || this.fullscreenTabId !== record.id) return
+      this.fullscreenTabId = null
+      this.host.setFullScreen(false)
+      this.applyLayout()
+      this.scheduleEmit()
+    })
+
+    // Keyboard shortcuts must also work while a website has focus.
+    contents.on('before-input-event', (event, input) => {
+      if (live() && this.handleShortcut(input, record, contents)) event.preventDefault()
+    })
+  }
+
+  private handleShortcut(input: Input, record: TabRecord, contents: WebContents): boolean {
+    if (input.type !== 'keyDown') return false
+    const key = input.key.toLowerCase()
+
+    if (input.control && !input.alt && !input.shift) {
+      if (key === 't') this.newTab()
+      else if (key === 'w') this.closeTab(record.id)
+      else if (key === 'l') {
+        this.host.focusUi()
+        this.host.sendToUi({ type: 'command', command: 'focus-address' })
+      } else if (key === 'j') {
+        this.host.sendToUi({ type: 'command', command: 'open-downloads' })
+      } else if (key === 'r') this.reload()
+      else return false
+      return true
+    }
+    if (key === 'f5' && !input.control && !input.alt) {
+      this.reload()
+      return true
+    }
+    if (input.alt && !input.control && !input.shift && (key === 'arrowleft' || key === 'arrowright')) {
+      if (key === 'arrowleft') this.goBack()
+      else this.goForward()
+      return true
+    }
+    if (!app.isPackaged && input.control && input.shift && key === 'i') {
+      contents.toggleDevTools()
+      return true
+    }
+    return false
+  }
+
+  /** Shows the active tab's view inside the page slot (or full window for fullscreen video). */
+  private applyLayout(): void {
+    if (this.disposed) return
+    for (const record of this.tabs.values()) {
+      const view = record.view
+      if (view === null) continue
+      if (record.id !== this.activeId) {
+        view.setVisible(false)
+        continue
+      }
+      let bounds: PageBounds
+      if (this.fullscreenTabId === record.id) {
+        const size = this.host.getContentSize()
+        bounds = { x: 0, y: 0, width: size.width, height: size.height }
+      } else {
+        bounds = this.layout.getPageBounds()
+      }
+      const usable = bounds.width > 0 && bounds.height > 0
+      view.setVisible(usable)
+      if (usable) view.setBounds(bounds)
+    }
+  }
+
+  private destroyView(record: TabRecord): void {
+    const view = record.view
+    if (view === null) return
+    record.view = null
+    record.loading = false
+    try {
+      this.host.removeView(view)
+    } catch {
+      // the window is already gone
+    }
+    if (!view.webContents.isDestroyed()) view.webContents.close()
+  }
+
+  private scheduleEmit(): void {
+    if (this.emitQueued || this.disposed) return
+    this.emitQueued = true
+    queueMicrotask(() => {
+      this.emitQueued = false
+      if (!this.disposed) this.host.sendToUi({ type: 'state', state: this.getState() })
+    })
+  }
+
+  private notice(text: string): void {
+    const now = Date.now()
+    if (now - this.lastNoticeAt < NOTICE_THROTTLE_MS) return
+    this.lastNoticeAt = now
+    this.host.sendToUi({ type: 'notice', text })
+  }
+}

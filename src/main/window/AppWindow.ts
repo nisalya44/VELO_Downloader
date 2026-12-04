@@ -7,6 +7,8 @@ import {
   type WebPreferences
 } from 'electron'
 import { join } from 'node:path'
+import type { BrowserEvent } from '@shared/browser'
+import { IpcChannels } from '@shared/ipc-channels'
 import type { SecurityReport } from '@shared/types'
 import { LayoutController } from './LayoutController'
 import { createUiTrustPolicy, type UiTrustPolicy } from './UiTrustPolicy'
@@ -54,6 +56,7 @@ export class AppWindow {
   private readonly uiView: WebContentsView
   private readonly trust: UiTrustPolicy
   private readonly onClosed: () => void
+  private readonly resizeListeners = new Set<() => void>()
   private showTimer: NodeJS.Timeout | null = null
   private recoveries = 0
   private disposed = false
@@ -136,6 +139,40 @@ export class AppWindow {
     }
   }
 
+  // ---- What the browser engine (TabManager) needs from the window ----------------------
+
+  addView(view: WebContentsView): void {
+    if (!this.disposed && !this.win.isDestroyed()) this.win.contentView.addChildView(view)
+  }
+
+  removeView(view: WebContentsView): void {
+    if (!this.win.isDestroyed()) this.win.contentView.removeChildView(view)
+  }
+
+  getContentSize(): { width: number; height: number } {
+    if (this.win.isDestroyed()) return { width: 0, height: 0 }
+    const { width, height } = this.win.getContentBounds()
+    return { width, height }
+  }
+
+  setFullScreen(flag: boolean): void {
+    if (!this.win.isDestroyed()) this.win.setFullScreen(flag)
+  }
+
+  sendToUi(event: BrowserEvent): void {
+    const contents = this.uiView.webContents
+    if (!this.disposed && !contents.isDestroyed()) contents.send(IpcChannels.browserEvent, event)
+  }
+
+  focusUi(): void {
+    const contents = this.uiView.webContents
+    if (!this.disposed && !contents.isDestroyed()) contents.focus()
+  }
+
+  onContentResized(listener: () => void): void {
+    this.resizeListeners.add(listener)
+  }
+
   /**
    * Releases every child view. Child WebContents are NOT closed automatically
    * when a BaseWindow goes away, so they are closed explicitly here.
@@ -143,6 +180,7 @@ export class AppWindow {
   dispose(): void {
     if (this.disposed) return
     this.disposed = true
+    this.resizeListeners.clear()
 
     if (this.showTimer) {
       clearTimeout(this.showTimer)
@@ -175,7 +213,10 @@ export class AppWindow {
   }
 
   private wireWindowEvents(): void {
-    const refit = (): void => this.fitUiView()
+    const refit = (): void => {
+      this.fitUiView()
+      for (const listener of this.resizeListeners) listener()
+    }
 
     this.win.on('resize', refit)
     this.win.on('maximize', refit)
