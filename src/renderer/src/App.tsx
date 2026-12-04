@@ -7,33 +7,20 @@ import { PageSlot } from './components/PageSlot'
 import { SideRail } from './components/SideRail'
 import { TitleBar } from './components/TitleBar'
 import { Toolbar } from './components/Toolbar'
-import { InfoIcon } from './components/ui/Icons'
-import { EmptyState, PageHeader } from './components/ui/primitives'
+import { AboutPage } from './pages/AboutPage'
+import { DownloadsPage } from './pages/DownloadsPage'
+import { SettingsPage } from './pages/SettingsPage'
 import { useTabsStore } from './stores/tabsStore'
 import { useUiStore, type AppView } from './stores/uiStore'
-
-/** Temporary page for views that are built in the next batch (B3). */
-function PendingPage({ title, subtitle }: { title: string; subtitle: string }) {
-  return (
-    <div>
-      <PageHeader title={title} subtitle={subtitle} />
-      <EmptyState
-        icon={<InfoIcon size={22} />}
-        title="Built in the next batch"
-        body="This page is part of Batch B3. The navigation, stores and design system it uses are already in place."
-      />
-    </div>
-  )
-}
 
 function renderPage(view: Exclude<AppView, 'browser'>): ReactNode {
   switch (view) {
     case 'downloads':
-      return <PendingPage title="Downloads" subtitle="Queue, history and progress for every download." />
+      return <DownloadsPage />
     case 'settings':
-      return <PendingPage title="Settings" subtitle="Download folder, defaults and preferences." />
+      return <SettingsPage />
     case 'about':
-      return <PendingPage title="About VELO" subtitle="Version, runtime and licence information." />
+      return <AboutPage />
     case 'diagnostics':
       return (
         <div className="mx-auto max-w-2xl">

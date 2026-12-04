@@ -60,3 +60,41 @@ export function matchesFilter(status: DownloadStatus, filter: DownloadFilter): b
       return status === 'failed' || status === 'cancelled'
   }
 }
+
+/** Case-insensitive search over what a person can see (name, resolution, container), newest first. */
+export function filterDownloads(
+  items: readonly DownloadItemView[],
+  filter: DownloadFilter,
+  query: string
+): DownloadItemView[] {
+  const needle = query.trim().toLowerCase()
+  return items
+    .filter((item) => matchesFilter(item.status, filter))
+    .filter((item) => {
+      if (needle === '') return true
+      return [item.fileName, item.resolution ?? '', item.container ?? ''].some((field) =>
+        field.toLowerCase().includes(needle)
+      )
+    })
+    .sort((a, b) => b.createdAt - a.createdAt)
+}
+
+/** How many items each filter chip would show. */
+export function countDownloadsByFilter(items: readonly DownloadItemView[]): Record<DownloadFilter, number> {
+  const counts: Record<DownloadFilter, number> = {
+    all: items.length,
+    active: 0,
+    queued: 0,
+    paused: 0,
+    completed: 0,
+    failed: 0
+  }
+  for (const item of items) {
+    if (matchesFilter(item.status, 'active')) counts.active += 1
+    if (matchesFilter(item.status, 'queued')) counts.queued += 1
+    if (matchesFilter(item.status, 'paused')) counts.paused += 1
+    if (matchesFilter(item.status, 'completed')) counts.completed += 1
+    if (matchesFilter(item.status, 'failed')) counts.failed += 1
+  }
+  return counts
+}
