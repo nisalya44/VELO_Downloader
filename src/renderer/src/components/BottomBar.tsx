@@ -4,15 +4,17 @@ import { formatSpeed } from '../lib/format'
 import { useDownloadsStore } from '../stores/downloadsStore'
 import { useTabsStore } from '../stores/tabsStore'
 import { useUiStore } from '../stores/uiStore'
+import { Notice } from './Notice'
 import { DownloadIcon } from './ui/Icons'
 
 /**
- * Persistent bottom bar. The Download button opens the detection drawer. Download counts
- * and speed come from the downloads store (empty until the Phase 5 engine fills it).
+ * Persistent bottom bar. Notifications appear in the left cell, replacing the
+ * ready/tab-count indicator. The bar is outside the native website page area.
  */
 export function BottomBar() {
   const items = useDownloadsStore((state) => state.items)
   const tabCount = useTabsStore((state) => state.tabs.length)
+  const notice = useUiStore((state) => state.notice)
   const detectionOpen = useUiStore((state) => state.detectionOpen)
   const toggleDetection = useUiStore((state) => state.toggleDetection)
   const setView = useUiStore((state) => state.setView)
@@ -26,10 +28,16 @@ export function BottomBar() {
   return (
     <footer className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-t border-velo-border bg-velo-bg px-4">
       <div className="flex min-w-0 items-center gap-2 text-xs text-velo-muted">
-        <span className="h-2 w-2 shrink-0 rounded-full bg-velo-success" />
-        <span className="truncate">
-          Ready &middot; {tabCount} {tabCount === 1 ? 'tab' : 'tabs'}
-        </span>
+        {notice ? (
+          <Notice />
+        ) : (
+          <>
+            <span className="h-2 w-2 shrink-0 rounded-full bg-velo-success" />
+            <span className="truncate">
+              Ready &middot; {tabCount} {tabCount === 1 ? 'tab' : 'tabs'}
+            </span>
+          </>
+        )}
       </div>
 
       <button

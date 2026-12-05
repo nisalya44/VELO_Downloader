@@ -2,11 +2,12 @@ import { useEffect, type ReactNode } from 'react'
 import { BottomBar } from './components/BottomBar'
 import { DetectionDrawer } from './components/DetectionDrawer'
 import { DiagnosticsPanel } from './components/DiagnosticsPanel'
-import { Notice } from './components/Notice'
+
 import { PageSlot } from './components/PageSlot'
 import { SideRail } from './components/SideRail'
 import { TitleBar } from './components/TitleBar'
 import { Toolbar } from './components/Toolbar'
+import { useBrowserBridge } from './hooks/useBrowserBridge'
 import { AboutPage } from './pages/AboutPage'
 import { DownloadsPage } from './pages/DownloadsPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -30,30 +31,39 @@ function renderPage(view: Exclude<AppView, 'browser'>): ReactNode {
   }
 }
 
-/** Ctrl+T new tab, Ctrl+W close tab, Ctrl+L address bar, Ctrl+J downloads. */
+/**
+ * Ctrl+T new tab, Ctrl+W close tab, Ctrl+L address bar, Ctrl+J downloads.
+ * While VELO's UI has focus, commands are sent to the main process.
+ * Website-focused shortcuts are handled separately by the main process.
+ */
 function useShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (!event.ctrlKey || event.altKey || event.shiftKey) return
+
       const key = event.key.toLowerCase()
-      const ui = useUiStore.getState()
-      const tabs = useTabsStore.getState()
 
       if (key === 't') {
         event.preventDefault()
-        if (tabs.addTab()) ui.setView('browser')
+        useUiStore.getState().setView('browser')
+        window.velo.browser.newTab()
       } else if (key === 'w') {
         event.preventDefault()
-        tabs.closeTab(tabs.activeTabId)
+        const activeTabId = useTabsStore.getState().activeTabId
+        if (activeTabId !== null) {
+          window.velo.browser.closeTab(activeTabId)
+        }
       } else if (key === 'l') {
         event.preventDefault()
+        const ui = useUiStore.getState()
         ui.setView('browser')
-        requestAnimationFrame(() => document.getElementById('address-bar')?.focus())
+        ui.requestAddressFocus()
       } else if (key === 'j') {
         event.preventDefault()
-        ui.setView('downloads')
+        useUiStore.getState().setView('downloads')
       }
     }
+
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
@@ -62,6 +72,8 @@ function useShortcuts(): void {
 export default function App() {
   const view = useUiStore((state) => state.view)
   const isBrowser = view === 'browser'
+
+  useBrowserBridge()
   useShortcuts()
 
   return (
@@ -87,7 +99,7 @@ export default function App() {
       </div>
 
       <BottomBar />
-      <Notice />
+
     </div>
   )
 }

@@ -26,8 +26,39 @@ export function createBrowserSession(hooks: BrowserSessionHooks): Session {
   const ses = session.fromPartition(BROWSER_PARTITION)
 
   // Websites get no camera, microphone, location, notifications, devices or clipboard access.
-  ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
-  ses.setPermissionCheckHandler(() => false)
+  const isHttpOrHttps = (rawUrl: string | undefined): boolean => {
+    if (!rawUrl) return false
+    try {
+      const protocol = new URL(rawUrl).protocol
+      return protocol === 'http:' || protocol === 'https:'
+    } catch {
+      return false
+    }
+  }
+
+  // Fullscreen is the only website permission allowed.
+  // All other permissions remain denied.
+  ses.setPermissionRequestHandler((contents, permission, callback, details) => {
+    const requestingUrl = details.requestingUrl || contents.getURL()
+
+    const allowed =
+      !contents.isDestroyed() &&
+      permission === 'fullscreen' &&
+      isHttpOrHttps(requestingUrl)
+
+    callback(allowed)
+  })
+
+  ses.setPermissionCheckHandler((contents, permission, requestingOrigin) => {
+    const liveContents = contents === null || !contents.isDestroyed()
+
+    return (
+      liveContents &&
+      permission === 'fullscreen' &&
+      isHttpOrHttps(requestingOrigin)
+    )
+  })
+
   ses.setDevicePermissionHandler(() => false)
 
   // Many sites misbehave when they see "Electron" in the user agent.

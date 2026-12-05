@@ -1,27 +1,28 @@
 import { useEffect, useRef } from 'react'
-import { MAX_TABS, useTabsStore } from '../stores/tabsStore'
+import { MAX_TABS } from '@shared/browser'
+import { useTabsStore } from '../stores/tabsStore'
 import { useUiStore } from '../stores/uiStore'
 import { CloseIcon, GlobeIcon, PlusIcon } from './ui/Icons'
 import { IconButton } from './ui/primitives'
 
 /**
- * Tab strip. UI state only until Phase 3: there are no website views behind these tabs yet.
+ * Tab strip. It only displays the tabs owned by the main process and sends commands back;
+ * the new state arrives as a snapshot through the browser bridge.
  */
 export function TabStrip() {
   const tabs = useTabsStore((state) => state.tabs)
   const activeTabId = useTabsStore((state) => state.activeTabId)
-  const addTab = useTabsStore((state) => state.addTab)
-  const closeTab = useTabsStore((state) => state.closeTab)
-  const activateTab = useTabsStore((state) => state.activateTab)
+  const status = useTabsStore((state) => state.status)
   const setView = useUiStore((state) => state.setView)
   const listRef = useRef<HTMLDivElement>(null)
   const atLimit = tabs.length >= MAX_TABS
+  const ready = status === 'ready'
 
-  // Keep the active tab inside the visible part of the strip when many tabs are open.
   useEffect(() => {
     const list = listRef.current
-    const active = list?.querySelector<HTMLElement>(`[data-tab-id="${activeTabId}"]`)
-    if (!list || !active) return
+    if (!list || activeTabId === null) return
+    const active = list.querySelector<HTMLElement>(`[data-tab-id="${activeTabId}"]`)
+    if (!active) return
     const left = active.offsetLeft
     const right = left + active.offsetWidth
     if (left < list.scrollLeft) list.scrollLeft = left
@@ -29,12 +30,13 @@ export function TabStrip() {
   }, [activeTabId, tabs.length])
 
   const select = (id: string): void => {
-    activateTab(id)
+    window.velo.browser.activateTab(id)
     setView('browser')
   }
 
   const handleAdd = (): void => {
-    if (addTab()) setView('browser')
+    window.velo.browser.newTab()
+    setView('browser')
   }
 
   return (
@@ -70,7 +72,7 @@ export function TabStrip() {
                 aria-label={`Close ${tab.title}`}
                 onClick={(event) => {
                   event.stopPropagation()
-                  closeTab(tab.id)
+                  window.velo.browser.closeTab(tab.id)
                 }}
                 className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-velo-muted transition-opacity hover:bg-velo-border hover:text-velo-text focus-visible:opacity-100 ${
                   active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
@@ -82,7 +84,11 @@ export function TabStrip() {
           )
         })}
       </div>
-      <IconButton label={atLimit ? `Tab limit reached (${MAX_TABS})` : 'New tab (Ctrl+T)'} onClick={handleAdd} disabled={atLimit}>
+      <IconButton
+        label={atLimit ? `Tab limit reached (${MAX_TABS})` : 'New tab (Ctrl+T)'}
+        onClick={handleAdd}
+        disabled={atLimit || !ready}
+      >
         <PlusIcon size={16} />
       </IconButton>
     </div>
