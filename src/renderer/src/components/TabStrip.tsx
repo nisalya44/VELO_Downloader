@@ -2,8 +2,9 @@ import { useEffect, useRef } from 'react'
 import { MAX_TABS } from '@shared/browser'
 import { useTabsStore } from '../stores/tabsStore'
 import { useUiStore } from '../stores/uiStore'
-import { CloseIcon, GlobeIcon, PlusIcon } from './ui/Icons'
+import { AlertIcon, CloseIcon, GlobeIcon, PlusIcon } from './ui/Icons'
 import { IconButton } from './ui/primitives'
+import { describeTab } from '../lib/tabPresentation'
 
 /**
  * Tab strip. It only displays the tabs owned by the main process and sends commands back;
@@ -44,12 +45,15 @@ export function TabStrip() {
       <div ref={listRef} role="tablist" className="relative flex min-w-0 items-center gap-1 overflow-hidden">
         {tabs.map((tab) => {
           const active = tab.id === activeTabId
+          const description = describeTab(tab)
           return (
             <div
               key={tab.id}
               data-tab-id={tab.id}
               role="tab"
               aria-selected={active}
+              aria-label={description.label}
+              title={description.tooltip}
               tabIndex={0}
               onClick={() => select(tab.id)}
               onKeyDown={(event) => {
@@ -64,7 +68,26 @@ export function TabStrip() {
                   : 'border-transparent text-velo-muted hover:bg-velo-surface hover:text-velo-text'
               }`}
             >
-              <GlobeIcon size={14} className="shrink-0" />
+              {description.indicator === 'crashed' ? (
+                <AlertIcon size={14} className="shrink-0 text-velo-danger" />
+              ) : description.indicator === 'loading' ? (
+                <svg
+                  width={14}
+                  height={14}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={3}
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                  className="h-[14px] w-[14px] shrink-0 animate-spin motion-reduce:animate-none text-velo-accent"
+                >
+                  <circle cx="12" cy="12" r="9" strokeOpacity="0.25" />
+                  <path d="M21 12a9 9 0 0 0-9-9" />
+                </svg>
+              ) : (
+                <GlobeIcon size={14} className="shrink-0" />
+              )}
               <span className="min-w-0 flex-1 truncate">{tab.title}</span>
               <button
                 type="button"
