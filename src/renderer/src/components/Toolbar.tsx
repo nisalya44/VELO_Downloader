@@ -1,21 +1,44 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useTabsStore } from '../stores/tabsStore'
+import { useSettingsStore } from '../stores/settingsStore'
 import { useUiStore } from '../stores/uiStore'
-import { ArrowLeftIcon, ArrowRightIcon, DownloadIcon, FilmIcon, HomeIcon, ReloadIcon, SearchIcon } from './ui/Icons'
+import { ArrowLeftIcon, ArrowRightIcon, DownloadIcon, FilmIcon, HomeIcon, ReloadIcon, SearchIcon, StopIcon } from './ui/Icons'
 import { IconButton } from './ui/primitives'
 
 /**
- * Browser toolbar. Back / forward / reload / home stay disabled until the Phase 3 browser
- * exists. The address bar accepts input, but nothing is loaded yet and the UI says so.
+ * Remembers the latest handled request across Toolbar unmounts.
+ * This allows a focus request received while another page is open to be handled
+ * when the Toolbar mounts, without repeating old requests on ordinary remounts.
+ */
+let lastHandledAddressFocusRequest = 0
+
+/**
+ * Browser toolbar. Navigation commands are sent to the main-process browser engine.
+ * Address-bar input is forwarded to the existing main-process navigation policy.
  */
 export function Toolbar() {
   const activeTabId = useTabsStore((state) => state.activeTabId)
   const activeUrl = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.url ?? '')
+  const hasPage = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.hasPage ?? false)
+  const canGoBack = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.canGoBack ?? false)
+  const canGoForward = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.canGoForward ?? false)
+  const loading = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.loading ?? false)
+  const crashed = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.crashed ?? false)
+  const homePage = useSettingsStore((state) => state.homePage)
   const detectionOpen = useUiStore((state) => state.detectionOpen)
+  const addressFocusRequest = useUiStore((state) => state.addressFocusRequest)
   const toggleDetection = useUiStore((state) => state.toggleDetection)
   const setView = useUiStore((state) => state.setView)
-  const showNotice = useUiStore((state) => state.showNotice)
   const [draft, setDraft] = useState(activeUrl)
+  const addressInputRef = useRef<HTMLInputElement>(null)
+
+  // Handle new focus requests, including requests made while the Toolbar was unmounted.
+  useEffect(() => {
+    if (addressFocusRequest <= lastHandledAddressFocusRequest) return
+
+    lastHandledAddressFocusRequest = addressFocusRequest
+    addressInputRef.current?.focus()
+  }, [addressFocusRequest])
 
   // Each tab has its own address; show it when the active tab changes.
   useEffect(() => {
@@ -23,28 +46,46 @@ export function Toolbar() {
   }, [activeTabId, activeUrl])
 
   const submit = (): void => {
-    if (draft.trim() === '') return
-    showNotice('Browsing arrives in Phase 3 - nothing was loaded.')
+    const input = draft.trim()
+    if (input === '') return
+
+    window.velo.browser.navigate(input)
+    setView('browser')
   }
 
   return (
     <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-velo-border bg-velo-bg px-3">
-      <IconButton label="Back (needs the Phase 3 browser)" disabled>
+      <IconButton label="Back" onClick={() => window.velo.browser.goBack()} disabled={!hasPage || !canGoBack}>
         <ArrowLeftIcon />
       </IconButton>
-      <IconButton label="Forward (needs the Phase 3 browser)" disabled>
+      <IconButton label="Forward" onClick={() => window.velo.browser.goForward()} disabled={!hasPage || !canGoForward}>
         <ArrowRightIcon />
       </IconButton>
-      <IconButton label="Reload (needs the Phase 3 browser)" disabled>
+      <IconButton
+        label={crashed ? 'Reload crashed page' : 'Reload'}
+        onClick={() => window.velo.browser.reload()}
+        disabled={!hasPage || loading}
+      >
         <ReloadIcon />
       </IconButton>
-      <IconButton label="Home (needs the Phase 3 browser)" disabled>
+      <IconButton label="Stop loading" onClick={() => window.velo.browser.stop()} disabled={!hasPage || !loading}>
+        <StopIcon />
+      </IconButton>
+      <IconButton
+        label="Home"
+        onClick={() => {
+          window.velo.browser.navigate(homePage)
+          setView('browser')
+        }}
+        disabled={activeTabId === null}
+      >
         <HomeIcon />
       </IconButton>
 
       <label className="mx-2 flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-xl border border-velo-border bg-velo-card px-3 text-velo-muted transition-colors focus-within:border-velo-accent focus-within:text-velo-text">
         <SearchIcon size={16} className="shrink-0" />
         <input
+          ref={addressInputRef}
           id="address-bar"
           type="text"
           value={draft}

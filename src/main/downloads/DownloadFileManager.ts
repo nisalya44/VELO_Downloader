@@ -1,0 +1,325 @@
+import { constants as fsConstants } from 'node:fs'
+import {
+  copyFile,
+  lstat,
+  link,
+  mkdir,
+  open,
+  realpath,
+  unlink
+} from 'node:fs/promises'
+import * as path from 'node:path'
+
+export interface DownloadFilePaths {
+  /** Absolute final destination path. */
+  filePath: string
+  /** Absolute temporary path used until the transfer is finalized. */
+  partialPath: string
+}
+
+export interface ExistingDownloadFilePaths {
+  filePath: string | null
+  partialPath: string | null
+}
+
+export interface DownloadFileManagerOptions {
+  /** Maximum number of filename collision variants to inspect. */
+  maxNameAttempts?: number
+}
+
+/**
+ * Owns paths and filesystem transitions for VELO's direct downloads.
+ *
+ * All managed files are direct children of the configured download directory.
+ * Existing persisted paths are validated before they are touched. Partial files
+ * are never followed through symlinks, and finalization never overwrites an
+ * existing destination.
+ */
+export class DownloadFileManager {
+  private readonly configuredDirectory: string
+  private readonly maxNameAttempts: number
+  private rootPromise: Promise<string> | null = null
+
+  constructor(directory: string, options: DownloadFileManagerOptions = {}) {
+    if (typeof directory !== 'string' || directory.trim() === '') {
+      throw new TypeError('Download directory must be a non-empty path.')
+    }
+
+    this.configuredDirectory = path.resolve(directory)
+    this.maxNameAttempts = options.maxNameAttempts ?? 1000
+
+    if (!Number.isInteger(this.maxNameAttempts) || this.maxNameAttempts < 1) {
+      throw new RangeError('maxNameAttempts must be a positive integer.')
+    }
+  }
+
+  /**
+   * Allocate a fresh destination or validate paths already stored in a record.
+   * A fresh .part file is created exclusively to prevent two jobs from sharing
+   * the same path. The caller should persist the returned paths before transfer.
+   */
+  async prepare(
+    fileName: string,
+    existing: ExistingDownloadFilePaths = { filePath: null, partialPath: null }
+  ): Promise<DownloadFilePaths> {
+    const root = await this.getRoot()
+
+    if ((existing.filePath === null) !== (existing.partialPath === null)) {
+      throw new Error('Persisted download destination and partial paths must be set together.')
+    }
+
+    if (existing.filePath !== null && existing.partialPath !== null) {
+      const paths = this.validatePair(root, existing.filePath, existing.partialPath)
+      await this.assertRegularFileOrMissing(paths.partialPath)
+
+      if (await this.pathExists(paths.filePath)) {
+        throw new Error('The saved download destination already exists; refusing to overwrite it.')
+      }
+
+      try {
+        const handle = await open(paths.partialPath, 'wx', 0o600)
+        await handle.close()
+      } catch (error) {
+        if (!isNodeError(error, 'EEXIST')) throw error
+        // A valid partial file already exists and can be inspected by the worker.
+      }
+
+      return paths
+    }
+
+    const safeName = sanitizeDownloadFileName(fileName)
+    const parsed = path.parse(safeName)
+
+    for (let attempt = 0; attempt < this.maxNameAttempts; attempt += 1) {
+      const candidateName = attempt === 0
+        ? safeName
+        : `${parsed.name} (${attempt})${parsed.ext}`
+      const filePath = path.join(root, candidateName)
+      const partialPath = `${filePath}.part`
+
+      if (await this.pathExists(filePath)) continue
+
+      try {
+        const handle = await open(partialPath, 'wx', 0o600)
+        await handle.close()
+        return { filePath, partialPath }
+      } catch (error) {
+        if (isNodeError(error, 'EEXIST')) continue
+        throw error
+      }
+    }
+
+    throw new Error('Unable to allocate a unique download filename.')
+  }
+
+  /** Returns the size of a regular partial file, or null when it does not exist. */
+  async getPartialSize(partialPath: string): Promise<number | null> {
+    const root = await this.getRoot()
+    const safePath = this.validateManagedPath(root, partialPath, '.part')
+
+    try {
+      const info = await lstat(safePath)
+      if (info.isSymbolicLink() || !info.isFile()) {
+        throw new Error('The partial download path is not a regular file.')
+      }
+      return info.size
+    } catch (error) {
+      if (isNodeError(error, 'ENOENT')) return null
+      throw error
+    }
+  }
+
+  /** Truncate a partial file to zero bytes and flush the change to disk. */
+  async truncatePartial(partialPath: string): Promise<void> {
+    const root = await this.getRoot()
+    const safePath = this.validateManagedPath(root, partialPath, '.part')
+    await this.assertRegularFileOrMissing(safePath)
+
+    const handle = await open(safePath, 'r+')
+    try {
+      await handle.truncate(0)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+  }
+
+  /**
+   * Publish a completed partial file without replacing an existing destination.
+   * The normal path is an atomic hard-link + unlink on the same filesystem.
+   * Filesystems without hard-link support use an exclusive copy as a fallback.
+   * Returns the final path, which may have a numeric suffix after a collision.
+   */
+  async finalize(partialPath: string, filePath: string): Promise<string> {
+    const root = await this.getRoot()
+    const safePartial = this.validateManagedPath(root, partialPath, '.part')
+    const safeFinal = this.validatePair(root, filePath, partialPath).filePath
+
+    const partialInfo = await lstat(safePartial)
+    if (partialInfo.isSymbolicLink() || !partialInfo.isFile()) {
+      throw new Error('Cannot finalize a partial path that is not a regular file.')
+    }
+
+    const parsed = path.parse(safeFinal)
+    for (let attempt = 0; attempt < this.maxNameAttempts; attempt += 1) {
+      const targetPath = attempt === 0
+        ? safeFinal
+        : path.join(root, `${parsed.name} (${attempt})${parsed.ext}`)
+
+      try {
+        await link(safePartial, targetPath)
+        try {
+          await unlink(safePartial)
+        } catch (error) {
+          await unlink(targetPath).catch(() => undefined)
+          throw error
+        }
+        return targetPath
+      } catch (error) {
+        if (isNodeError(error, 'EEXIST')) continue
+        if (!isLinkUnsupported(error)) throw error
+
+        try {
+          await copyFile(safePartial, targetPath, fsConstants.COPYFILE_EXCL)
+          try {
+            await unlink(safePartial)
+          } catch (unlinkError) {
+            await unlink(targetPath).catch(() => undefined)
+            throw unlinkError
+          }
+          return targetPath
+        } catch (copyError) {
+          if (isNodeError(copyError, 'EEXIST')) continue
+          throw copyError
+        }
+      }
+    }
+
+    throw new Error('Unable to finalize the download without overwriting an existing file.')
+  }
+
+  /** Delete only the managed .part file. The final destination is never removed. */
+  async removePartial(partialPath: string | null): Promise<void> {
+    if (partialPath === null) return
+
+    const root = await this.getRoot()
+    const safePath = this.validateManagedPath(root, partialPath, '.part')
+    try {
+      const info = await lstat(safePath)
+      if (info.isDirectory()) {
+        throw new Error('Refusing to remove a directory as a partial download.')
+      }
+      // unlink removes a symlink itself, never its target.
+      await unlink(safePath)
+    } catch (error) {
+      if (!isNodeError(error, 'ENOENT')) throw error
+    }
+  }
+
+  /** Canonical directory used for all managed downloads. */
+  async getDirectory(): Promise<string> {
+    return this.getRoot()
+  }
+
+  private async getRoot(): Promise<string> {
+    if (!this.rootPromise) {
+      this.rootPromise = (async () => {
+        await mkdir(this.configuredDirectory, { recursive: true })
+        return realpath(this.configuredDirectory)
+      })().catch((error) => {
+        this.rootPromise = null
+        throw error
+      })
+    }
+    return this.rootPromise
+  }
+
+  private validatePair(root: string, filePath: string, partialPath: string): DownloadFilePaths {
+    const safeFile = this.validateManagedPath(root, filePath)
+    const safePartial = this.validateManagedPath(root, partialPath, '.part')
+    if (safePartial !== `${safeFile}.part`) {
+      throw new Error('The partial download path must be the final path followed by .part.')
+    }
+    return { filePath: safeFile, partialPath: safePartial }
+  }
+
+  private validateManagedPath(root: string, candidate: string, requiredSuffix?: string): string {
+    if (typeof candidate !== 'string' || candidate.trim() === '' || !path.isAbsolute(candidate)) {
+      throw new Error('Persisted download paths must be absolute paths.')
+    }
+
+    const resolved = path.resolve(candidate)
+    const relative = path.relative(root, resolved)
+    if (
+      relative === '' ||
+      relative === '..' ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative) ||
+      path.dirname(resolved) !== root
+    ) {
+      throw new Error('Download path is outside the configured download directory.')
+    }
+
+    if (requiredSuffix && !resolved.endsWith(requiredSuffix)) {
+      throw new Error(`Managed partial paths must end with ${requiredSuffix}.`)
+    }
+
+    return resolved
+  }
+
+  private async assertRegularFileOrMissing(filePath: string): Promise<void> {
+    try {
+      const info = await lstat(filePath)
+      if (info.isSymbolicLink() || !info.isFile()) {
+        throw new Error('The partial download path is not a regular file.')
+      }
+    } catch (error) {
+      if (!isNodeError(error, 'ENOENT')) throw error
+    }
+  }
+
+  private async pathExists(filePath: string): Promise<boolean> {
+    try {
+      await lstat(filePath)
+      return true
+    } catch (error) {
+      if (isNodeError(error, 'ENOENT')) return false
+      throw error
+    }
+  }
+}
+
+/** Sanitize an untrusted media filename into a safe single Windows-compatible filename. */
+export function sanitizeDownloadFileName(input: string): string {
+  const source = typeof input === 'string' ? input : ''
+  let name = source
+    .normalize('NFKC')
+    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_')
+    .replace(/[. ]+$/g, '')
+    .trim()
+
+  if (name === '' || name === '.' || name === '..') name = 'download'
+
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(name)) {
+    name = `_${name}`
+  }
+
+  // Keep paths comfortably below legacy Windows path component limits.
+  if (name.length > 180) {
+    const parsed = path.parse(name)
+    const extension = parsed.ext.slice(0, 20)
+    name = `${parsed.name.slice(0, 180 - extension.length)}${extension}`
+  }
+
+  return name || 'download'
+}
+
+function isNodeError(error: unknown, code: string): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === code
+}
+
+function isLinkUnsupported(error: unknown): boolean {
+  return ['EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV'].some((code) =>
+    isNodeError(error, code)
+  )
+}

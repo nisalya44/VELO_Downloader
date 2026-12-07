@@ -2,38 +2,27 @@ import { useEffect, type ReactNode } from 'react'
 import { BottomBar } from './components/BottomBar'
 import { DetectionDrawer } from './components/DetectionDrawer'
 import { DiagnosticsPanel } from './components/DiagnosticsPanel'
-import { Notice } from './components/Notice'
+
 import { PageSlot } from './components/PageSlot'
 import { SideRail } from './components/SideRail'
 import { TitleBar } from './components/TitleBar'
 import { Toolbar } from './components/Toolbar'
-import { InfoIcon } from './components/ui/Icons'
-import { EmptyState, PageHeader } from './components/ui/primitives'
+import { useBrowserBridge } from './hooks/useBrowserBridge'
+import { useDownloadsBridge } from './hooks/useDownloadsBridge'
+import { AboutPage } from './pages/AboutPage'
+import { DownloadsPage } from './pages/DownloadsPage'
+import { SettingsPage } from './pages/SettingsPage'
 import { useTabsStore } from './stores/tabsStore'
 import { useUiStore, type AppView } from './stores/uiStore'
-
-/** Temporary page for views that are built in the next batch (B3). */
-function PendingPage({ title, subtitle }: { title: string; subtitle: string }) {
-  return (
-    <div>
-      <PageHeader title={title} subtitle={subtitle} />
-      <EmptyState
-        icon={<InfoIcon size={22} />}
-        title="Built in the next batch"
-        body="This page is part of Batch B3. The navigation, stores and design system it uses are already in place."
-      />
-    </div>
-  )
-}
 
 function renderPage(view: Exclude<AppView, 'browser'>): ReactNode {
   switch (view) {
     case 'downloads':
-      return <PendingPage title="Downloads" subtitle="Queue, history and progress for every download." />
+      return <DownloadsPage />
     case 'settings':
-      return <PendingPage title="Settings" subtitle="Download folder, defaults and preferences." />
+      return <SettingsPage />
     case 'about':
-      return <PendingPage title="About VELO" subtitle="Version, runtime and licence information." />
+      return <AboutPage />
     case 'diagnostics':
       return (
         <div className="mx-auto max-w-2xl">
@@ -43,30 +32,39 @@ function renderPage(view: Exclude<AppView, 'browser'>): ReactNode {
   }
 }
 
-/** Ctrl+T new tab, Ctrl+W close tab, Ctrl+L address bar, Ctrl+J downloads. */
+/**
+ * Ctrl+T new tab, Ctrl+W close tab, Ctrl+L address bar, Ctrl+J downloads.
+ * While VELO's UI has focus, commands are sent to the main process.
+ * Website-focused shortcuts are handled separately by the main process.
+ */
 function useShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (!event.ctrlKey || event.altKey || event.shiftKey) return
+
       const key = event.key.toLowerCase()
-      const ui = useUiStore.getState()
-      const tabs = useTabsStore.getState()
 
       if (key === 't') {
         event.preventDefault()
-        if (tabs.addTab()) ui.setView('browser')
+        useUiStore.getState().setView('browser')
+        window.velo.browser.newTab()
       } else if (key === 'w') {
         event.preventDefault()
-        tabs.closeTab(tabs.activeTabId)
+        const activeTabId = useTabsStore.getState().activeTabId
+        if (activeTabId !== null) {
+          window.velo.browser.closeTab(activeTabId)
+        }
       } else if (key === 'l') {
         event.preventDefault()
+        const ui = useUiStore.getState()
         ui.setView('browser')
-        requestAnimationFrame(() => document.getElementById('address-bar')?.focus())
+        ui.requestAddressFocus()
       } else if (key === 'j') {
         event.preventDefault()
-        ui.setView('downloads')
+        useUiStore.getState().setView('downloads')
       }
     }
+
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
@@ -75,6 +73,9 @@ function useShortcuts(): void {
 export default function App() {
   const view = useUiStore((state) => state.view)
   const isBrowser = view === 'browser'
+
+  useBrowserBridge()
+  useDownloadsBridge()
   useShortcuts()
 
   return (
@@ -100,7 +101,7 @@ export default function App() {
       </div>
 
       <BottomBar />
-      <Notice />
+
     </div>
   )
 }

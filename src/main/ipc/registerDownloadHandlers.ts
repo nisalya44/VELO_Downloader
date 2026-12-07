@@ -1,0 +1,118 @@
+import { ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
+import { lstat } from 'node:fs/promises'
+import { dirname, resolve } from 'node:path'
+import type { DownloadAction } from '@shared/downloads'
+import { IpcChannels } from '@shared/ipc-channels'
+import {
+  downloadActionRequestSchema,
+  mediaDownloadInputSchema
+} from '@shared/schemas'
+import type { AppWindow } from '../window/AppWindow'
+import { DownloadFileManager } from '../downloads/DownloadFileManager.ts'
+import { DownloadManager } from '../downloads/DownloadManager.ts'
+import { createMediaDownloadRecord } from '../downloads/createMediaDownloadRecord.ts'
+import { MediaDetectionCoordinator } from '../media/MediaDetectionCoordinator.ts'
+
+function isTrustedSender(appWindow: AppWindow, event: IpcMainInvokeEvent): boolean {
+  return appWindow.isUiSender(event.sender) && event.senderFrame?.parent === null
+}
+
+async function requireManagedCompletedFile(
+  filePath: string | null,
+  status: string,
+  fileManager: DownloadFileManager
+): Promise<string> {
+  if (status !== 'completed' || filePath === null) {
+    throw new Error('This download does not have a completed file to open.')
+  }
+
+  const root = await fileManager.getDirectory()
+  const absolutePath = resolve(filePath)
+  if (dirname(absolutePath) !== root) {
+    throw new Error('The saved download path is outside VELO’s download folder.')
+  }
+
+  const info = await lstat(absolutePath)
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new Error('The completed download is not a regular file.')
+  }
+  return absolutePath
+}
+
+/** Registers download IPC. Raw media URLs and private download records never cross IPC. */
+export function registerDownloadIpcHandlers(
+  appWindow: AppWindow,
+  manager: DownloadManager,
+  mediaDetection: MediaDetectionCoordinator,
+  fileManager: DownloadFileManager
+): () => void {
+  const unsubscribe = manager.subscribe((items) => {
+    appWindow.sendDownloadItems(items)
+  })
+
+  ipcMain.handle(IpcChannels.downloadsList, (event) => {
+    if (!isTrustedSender(appWindow, event)) throw new Error('Untrusted IPC sender')
+    return manager.list()
+  })
+
+  ipcMain.handle(IpcChannels.downloadsAddFromMedia, async (event, payload: unknown) => {
+    if (!isTrustedSender(appWindow, event)) throw new Error('Untrusted IPC sender')
+    const parsed = mediaDownloadInputSchema.safeParse(payload)
+    if (!parsed.success) throw new Error('Invalid media download request.')
+
+    const record = createMediaDownloadRecord(
+      mediaDetection,
+      parsed.data.tabId,
+      parsed.data.candidateId
+    )
+    return manager.add(record)
+  })
+
+  ipcMain.handle(IpcChannels.downloadsAction, async (event, payload: unknown) => {
+    if (!isTrustedSender(appWindow, event)) throw new Error('Untrusted IPC sender')
+    const parsed = downloadActionRequestSchema.safeParse(payload)
+    if (!parsed.success) throw new Error('Invalid download action request.')
+
+    const { action, id } = parsed.data
+    const item = manager.get(id)
+    if (!item) throw new Error('Download was not found.')
+
+    switch (action as DownloadAction) {
+      case 'pause':
+        await manager.pause(id)
+        return
+      case 'resume':
+        await manager.resume(id)
+        return
+      case 'cancel':
+        await manager.cancel(id)
+        return
+      case 'retry':
+        await manager.retry(id)
+        return
+      case 'remove': {
+        const record = manager.getRecordForMainProcess(id)
+        if (!record) throw new Error('Download was not found.')
+        if (!['failed', 'cancelled', 'completed'].includes(record.status)) {
+          throw new Error('Only completed, failed or cancelled downloads can be removed from the list.')
+        }
+        await fileManager.removePartial(record.partialPath)
+        await manager.remove(id)
+        return
+      }
+      case 'open-file': {
+        const path = await requireManagedCompletedFile(item.filePath, item.status, fileManager)
+        const error = await shell.openPath(path)
+        if (error) throw new Error('Windows could not open this downloaded file.')
+        return
+      }
+      case 'open-folder': {
+        const path = await requireManagedCompletedFile(item.filePath, item.status, fileManager)
+        shell.showItemInFolder(path)
+        return
+      }
+    }
+  })
+
+  return unsubscribe
+}

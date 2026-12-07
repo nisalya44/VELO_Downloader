@@ -1,3 +1,6 @@
+import type { BrowserApi } from './browser'
+import type { DownloadsApi } from './downloads'
+
 export interface AppInfo {
   name: string
   version: string
@@ -32,4 +35,6 @@ export interface VeloApi {
   getSecurityReport(): Promise<SecurityReport>
   setPageBounds(bounds: PageBounds): void
   getPageBounds(): Promise<PageBounds>
+  browser: BrowserApi
+  downloads: DownloadsApi
 }

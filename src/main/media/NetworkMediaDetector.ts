@@ -1,0 +1,234 @@
+import type { MediaCandidateInput } from './MediaDetectionCoordinator'
+
+const MAX_URL_LENGTH = 16_384
+
+const MANIFEST_RESOURCE_TYPES = new Set([
+  'media',
+  'xhr',
+  'other',
+  'subFrame'
+])
+
+const DIRECT_MEDIA_RESOURCE_TYPES = new Set([
+  'media',
+  'xhr',
+  'other',
+  'subFrame'
+])
+
+const MANIFEST_SOURCES: Record<string, 'hls' | 'dash'> = {
+  m3u8: 'hls',
+  mpd: 'dash'
+}
+
+const DIRECT_MEDIA_KINDS: Record<string, 'video' | 'audio'> = {
+  mp4: 'video',
+  m4v: 'video',
+  mov: 'video',
+  webm: 'video',
+  ogv: 'video',
+  avi: 'video',
+  mp3: 'audio',
+  m4a: 'audio',
+  aac: 'audio',
+  wav: 'audio',
+  oga: 'audio',
+  ogg: 'audio',
+  opus: 'audio',
+  flac: 'audio'
+}
+
+export interface NetworkMediaRequestDetails {
+  url: unknown
+  resourceType: unknown
+  frameId?: unknown
+}
+
+/**
+ * Recognizes direct media files and HLS/DASH manifests.
+ *
+ * This parser does not determine download eligibility or DRM status.
+ * Fragmented transport segments and opaque extensionless requests are
+ * deliberately ignored to avoid filling the drawer with individual chunks.
+ */
+export function parseNetworkMediaRequest(
+  value: unknown
+): MediaCandidateInput | null {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    Array.isArray(value)
+  ) {
+    return null
+  }
+
+  const record = value as Record<string, unknown>
+  const url = record.url
+  const resourceType = record.resourceType
+  const frameId = record.frameId ?? null
+
+  if (
+    typeof url !== 'string' ||
+    url.length === 0 ||
+    url.length > MAX_URL_LENGTH ||
+    url !== url.trim() ||
+    typeof resourceType !== 'string'
+  ) {
+    return null
+  }
+
+  if (
+    frameId !== null &&
+    (
+      typeof frameId !== 'string' ||
+      frameId.length > 64 ||
+      !/^\d+:\d+$/.test(frameId)
+    )
+  ) {
+    return null
+  }
+
+  let parsed: URL
+
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    parsed.hostname === '' ||
+    parsed.username !== '' ||
+    parsed.password !== ''
+  ) {
+    return null
+  }
+
+  const lastSegment = parsed.pathname
+    .slice(parsed.pathname.lastIndexOf('/') + 1)
+    .toLowerCase()
+
+  const dot = lastSegment.lastIndexOf('.')
+  const extension = dot > 0
+    ? lastSegment.slice(dot + 1)
+    : ''
+
+  const manifestSource = MANIFEST_SOURCES[extension]
+
+  if (
+    manifestSource &&
+    MANIFEST_RESOURCE_TYPES.has(resourceType)
+  ) {
+    return {
+      url,
+      kind: 'unknown',
+      source: manifestSource,
+      title: null,
+      mimeType: null,
+      container: extension,
+      width: null,
+      height: null,
+      durationSeconds: null,
+      sizeBytes: null,
+      protection: 'unknown',
+      frameId
+    }
+  }
+
+  const kind = DIRECT_MEDIA_KINDS[extension]
+
+  if (
+    !kind ||
+    !DIRECT_MEDIA_RESOURCE_TYPES.has(resourceType)
+  ) {
+    return null
+  }
+
+  return {
+    url,
+    kind,
+    source: 'network',
+    title: null,
+    mimeType: null,
+    container: extension,
+    width: null,
+    height: null,
+    durationSeconds: null,
+    sizeBytes: null,
+    protection: 'unknown',
+    frameId
+  }
+}
+export interface EmbeddedStreamingActivityInput {
+  provider: 'youtube'
+  /** Internal Electron frame identity only. */
+  frameId: string
+}
+
+/**
+ * Recognizes the observed embedded YouTube playback signature.
+ *
+ * The URL is parsed transiently and never returned or retained.
+ * Query strings, headers, request bodies and response bodies are not stored.
+ */
+export function parseEmbeddedStreamingActivityRequest(
+  value: unknown
+): EmbeddedStreamingActivityInput | null {
+  if (
+    typeof value !== 'object' ||
+    value === null ||
+    Array.isArray(value)
+  ) {
+    return null
+  }
+
+  const record = value as Record<string, unknown>
+  const url = record.url
+  const resourceType = record.resourceType
+  const frameId = record.frameId
+
+  if (
+    typeof url !== 'string' ||
+    url.length === 0 ||
+    url.length > MAX_URL_LENGTH ||
+    typeof resourceType !== 'string' ||
+    !['xhr', 'media', 'other'].includes(resourceType) ||
+    typeof frameId !== 'string' ||
+    frameId.length > 64 ||
+    !/^\d+:\d+$/.test(frameId)
+  ) {
+    return null
+  }
+
+  let parsed: URL
+
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+
+  const hostname = parsed.hostname.toLowerCase()
+
+  const trustedVideoHost =
+    hostname === 'googlevideo.com' ||
+    hostname.endsWith('.googlevideo.com')
+
+  if (
+    parsed.protocol !== 'https:' ||
+    parsed.username !== '' ||
+    parsed.password !== '' ||
+    !trustedVideoHost ||
+    parsed.pathname !== '/videoplayback' ||
+    parsed.searchParams.get('source') !== 'youtube' ||
+    parsed.searchParams.get('c') !== 'WEB_EMBEDDED_PLAYER'
+  ) {
+    return null
+  }
+
+  return {
+    provider: 'youtube',
+    frameId
+  }
+}
