@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { findActiveTab, useTabsStore } from '../src/renderer/src/stores/tabsStore.ts'
 
 function tab(id: string, title = 'New Tab', extra: Record<string, unknown> = {}) {
-  return { id, title, url: '', hasPage: false, loading: false, canGoBack: false, canGoForward: false, crashed: false, ...extra }
+  return { id, title, url: '', faviconUrl: null, hasPage: false, loading: false, canGoBack: false, canGoForward: false, crashed: false, ...extra }
 }
 
 function reset(): void {
@@ -35,6 +35,44 @@ test('applyState mirrors the snapshot exactly, with the main process\'s own ids'
   assert.equal(state.tabs[0].id, id)
   assert.equal(state.tabs[0].title, 'Example Domain')
   assert.equal(state.activeTabId, id)
+})
+
+test('applyState mirrors favicon URLs independently for each tab', () => {
+  reset()
+
+  useTabsStore.getState().applyState({
+    tabs: [
+      tab('youtube', 'YouTube', {
+        url: 'https://www.youtube.com/',
+        hasPage: true,
+        faviconUrl: 'https://www.youtube.com/favicon.ico'
+      }),
+      tab('example', 'Example Domain', {
+        url: 'https://example.com/',
+        hasPage: true
+      })
+    ],
+    activeTabId: 'youtube',
+    fullscreen: false
+  })
+
+  const tabs = useTabsStore.getState().tabs
+
+  assert.equal(tabs[0].faviconUrl, 'https://www.youtube.com/favicon.ico')
+  assert.equal(tabs[1].faviconUrl, null)
+
+  useTabsStore.getState().applyState({
+    tabs: [
+      tab('youtube', 'YouTube', {
+        url: 'https://www.youtube.com/',
+        hasPage: true
+      })
+    ],
+    activeTabId: 'youtube',
+    fullscreen: false
+  })
+
+  assert.equal(useTabsStore.getState().tabs[0].faviconUrl, null)
 })
 
 test('applyState preserves renderer crash state for recovery UI', () => {

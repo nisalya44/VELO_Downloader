@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { MAX_TABS } from '@shared/browser'
 import { useTabsStore } from '../stores/tabsStore'
 import { useUiStore } from '../stores/uiStore'
@@ -24,6 +24,30 @@ function focusTab(list: HTMLDivElement | null, id: string): void {
       return
     }
   }
+}
+
+function TabFavicon({ url }: { url: string | null }) {
+  const [failed, setFailed] = useState(false)
+
+  if (url === null || failed) {
+    return <GlobeIcon size={14} className="shrink-0" />
+  }
+
+  return (
+    <img
+      src={url}
+      alt=""
+      aria-hidden="true"
+      width={14}
+      height={14}
+      draggable={false}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="h-[14px] w-[14px] shrink-0 rounded-[3px] object-contain"
+    />
+  )
 }
 
 /**
@@ -179,7 +203,10 @@ export function TabStrip() {
                   <path d="M21 12a9 9 0 0 0-9-9" />
                 </svg>
               ) : (
-                <GlobeIcon size={14} className="shrink-0" />
+                <TabFavicon
+                  key={tab.faviconUrl ?? 'no-favicon'}
+                  url={tab.faviconUrl}
+                />
               )}
               <span className="min-w-0 flex-1 truncate">{tab.title}</span>
               <button

@@ -10,6 +10,8 @@ export interface TabState {
   title: string
   /** Current address. Empty for a new tab that is still showing the VELO start page. */
   url: string
+  /** Validated website favicon URL, or null when unavailable. */
+  faviconUrl: string | null
   /** False while the tab shows the VELO start page (no website view exists yet). */
   hasPage: boolean
   loading: boolean

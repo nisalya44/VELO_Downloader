@@ -6,6 +6,7 @@ import type { LayoutController } from '../window/LayoutController'
 import type { InterceptedDownload } from './browserSession'
 import { PopupThrottle, isAllowedFrameNavigation, nextActiveAfterClose } from './browserRules'
 import { getRendererCrashTransition } from './rendererCrash'
+import { selectFaviconUrl } from './favicon'
 import { resolveAddressInput } from './UrlPolicy'
 
 /** What the TabManager needs from the application window. AppWindow implements this. */
@@ -33,6 +34,7 @@ interface TabRecord {
   view: WebContentsView | null
   title: string
   url: string
+  faviconUrl: string | null
   loading: boolean
   crashed: boolean
   popupThrottle: PopupThrottle
@@ -148,6 +150,7 @@ export class TabManager {
     record.crashed = false
     record.title = ''
     record.url = resolved.url
+    record.faviconUrl = null
     view.webContents.loadURL(resolved.url).catch(() => {
       // Failures (offline, DNS, superseded navigation) are reported through did-fail-load.
     })
@@ -206,6 +209,7 @@ export class TabManager {
       view: null,
       title: '',
       url: '',
+      faviconUrl: null,
       loading: false,
       crashed: false,
       popupThrottle: new PopupThrottle()
@@ -218,6 +222,7 @@ export class TabManager {
       id: record.id,
       title: this.titleFor(record),
       url: record.url,
+      faviconUrl: record.faviconUrl,
       hasPage: record.view !== null,
       loading: record.loading,
       canGoBack: contents?.navigationHistory.canGoBack() ?? false,
@@ -276,6 +281,9 @@ export class TabManager {
     }
 
     contents.on('page-title-updated', (_event, title) => change(() => (record.title = title)))
+    contents.on('page-favicon-updated', (_event, favicons) =>
+      change(() => (record.faviconUrl = selectFaviconUrl(favicons)))
+    )
     contents.on('did-start-loading', () => change(() => (record.loading = true)))
     contents.on('did-stop-loading', () =>
       change(() => {
@@ -287,6 +295,7 @@ export class TabManager {
       change(() => {
         record.url = url
         record.crashed = false
+        record.faviconUrl = null
       })
     )
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
