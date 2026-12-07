@@ -5,6 +5,7 @@ import type { PageBounds } from '@shared/types'
 import type { LayoutController } from '../window/LayoutController'
 import type { InterceptedDownload } from './browserSession'
 import { PopupThrottle, isAllowedFrameNavigation, nextActiveAfterClose } from './browserRules'
+import { getRendererCrashTransition } from './rendererCrash'
 import { resolveAddressInput } from './UrlPolicy'
 
 /** What the TabManager needs from the application window. AppWindow implements this. */
@@ -294,12 +295,27 @@ export class TabManager {
     contents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
       if (isMainFrame && errorCode !== ERR_ABORTED) change(() => (record.loading = false))
     })
-    contents.on('render-process-gone', () =>
-      change(() => {
-        record.crashed = true
-        record.loading = false
-      })
-    )
+    contents.on('render-process-gone', (_event, details) => {
+      if (!live()) return
+
+      const transition = getRendererCrashTransition(record.id, this.fullscreenTabId)
+
+      record.crashed = transition.crashed
+      record.loading = transition.loading
+
+      if (transition.exitFullscreen) {
+        this.fullscreenTabId = null
+        this.host.setFullScreen(false)
+        this.applyLayout()
+      }
+
+      console.warn(
+        `[VELO] Browser tab renderer exited (${details.reason}, exit code ${details.exitCode}).`
+      )
+
+      this.scheduleEmit()
+      this.notice('This page stopped unexpectedly. Select Reload to try again.')
+    })
 
     // Websites may only open http and https pages (see browserRules). This covers links,
     // scripts, server redirects and every sub-frame.
@@ -370,6 +386,7 @@ export class TabManager {
       else this.goForward()
       return true
     }
+
     if (!app.isPackaged && input.control && input.shift && key === 'i') {
       contents.toggleDevTools()
       return true

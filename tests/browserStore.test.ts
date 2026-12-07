@@ -37,6 +37,21 @@ test('applyState mirrors the snapshot exactly, with the main process\'s own ids'
   assert.equal(state.activeTabId, id)
 })
 
+test('applyState preserves renderer crash state for recovery UI', () => {
+  reset()
+  useTabsStore.getState().applyState({
+    tabs: [
+      tab('crashed', 'Example Domain', { hasPage: true, crashed: true }),
+      tab('healthy', 'Another Page', { hasPage: true })
+    ],
+    activeTabId: 'crashed',
+    fullscreen: false
+  })
+  const tabs = useTabsStore.getState().tabs
+  assert.equal(tabs[0].crashed, true)
+  assert.equal(tabs[1].crashed, false)
+})
+
 test('every snapshot replaces the previous one (closed tabs disappear, closing the last tab shows its replacement)', () => {
   reset()
   const { applyState } = useTabsStore.getState()

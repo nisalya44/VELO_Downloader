@@ -23,6 +23,7 @@ export function Toolbar() {
   const canGoBack = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.canGoBack ?? false)
   const canGoForward = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.canGoForward ?? false)
   const loading = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.loading ?? false)
+  const crashed = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.crashed ?? false)
   const homePage = useSettingsStore((state) => state.homePage)
   const detectionOpen = useUiStore((state) => state.detectionOpen)
   const addressFocusRequest = useUiStore((state) => state.addressFocusRequest)
@@ -60,7 +61,11 @@ export function Toolbar() {
       <IconButton label="Forward" onClick={() => window.velo.browser.goForward()} disabled={!hasPage || !canGoForward}>
         <ArrowRightIcon />
       </IconButton>
-      <IconButton label="Reload" onClick={() => window.velo.browser.reload()} disabled={!hasPage || loading}>
+      <IconButton
+        label={crashed ? 'Reload crashed page' : 'Reload'}
+        onClick={() => window.velo.browser.reload()}
+        disabled={!hasPage || loading}
+      >
         <ReloadIcon />
       </IconButton>
       <IconButton label="Stop loading" onClick={() => window.velo.browser.stop()} disabled={!hasPage || !loading}>

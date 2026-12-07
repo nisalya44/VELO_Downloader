@@ -15,7 +15,7 @@
     "typecheck:node": "tsc -p tsconfig.node.json --noEmit --composite false",
     "typecheck:web": "tsc -p tsconfig.web.json --noEmit --composite false",
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
-    "test": "node --test src/main/browser/UrlPolicy.test.ts src/main/window/UiTrustPolicy.test.ts src/main/browser/browserRules.test.ts src/main/services/ShutdownCoordinator.test.ts tests/format.test.ts tests/downloads.test.ts tests/validation.test.ts tests/browserSchemas.test.ts tests/browserBridge.test.ts tests/browserStore.test.ts tests/tabPresentation.test.ts"
+    "test": "node --test src/main/browser/UrlPolicy.test.ts src/main/window/UiTrustPolicy.test.ts src/main/browser/browserRules.test.ts src/main/browser/rendererCrash.test.ts src/main/services/ShutdownCoordinator.test.ts tests/format.test.ts tests/downloads.test.ts tests/validation.test.ts tests/browserSchemas.test.ts tests/browserBridge.test.ts tests/browserStore.test.ts tests/tabPresentation.test.ts"
   },
   "dependencies": {
     "react": "^19.0.0",
