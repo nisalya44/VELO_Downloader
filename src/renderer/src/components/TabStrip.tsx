@@ -8,7 +8,9 @@ import {
   describeTab,
   resolvePendingFocus,
   rovingTabId,
+  scrollOffsetToReveal,
   tabIdForKey,
+  wheelScrollAmount,
   type PendingFocus
 } from '../lib/tabPresentation'
 
@@ -46,10 +48,24 @@ export function TabStrip() {
     const active = list.querySelector<HTMLElement>(`[data-tab-id="${activeTabId}"]`)
     if (!active) return
     const left = active.offsetLeft
-    const right = left + active.offsetWidth
-    if (left < list.scrollLeft) list.scrollLeft = left
-    else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth
+    const nextScrollLeft = scrollOffsetToReveal(left, active.offsetWidth, list.scrollLeft, list.clientWidth)
+    if (nextScrollLeft !== null) list.scrollLeft = nextScrollLeft
   }, [activeTabId, tabs.length])
+
+  useEffect(() => {
+    const list = listRef.current
+    if (!list) return
+
+    const handleWheel = (event: WheelEvent): void => {
+      const amount = wheelScrollAmount(event, list.scrollWidth, list.clientWidth)
+      if (amount !== 0) list.scrollLeft += amount
+    }
+
+    // Keep the listener local to the tab strip and passive: never cancel the page's
+    // default wheel behavior or interfere with scrolling outside this element.
+    list.addEventListener('wheel', handleWheel, { passive: true })
+    return () => list.removeEventListener('wheel', handleWheel)
+  }, [])
 
   useEffect(() => {
     const pending = pendingFocusRef.current
@@ -100,6 +116,11 @@ export function TabStrip() {
               aria-label={description.label}
               title={description.tooltip}
               tabIndex={tab.id === tabStopId ? 0 : -1}
+              onAuxClick={(event) => {
+                if (event.button !== 1) return
+                event.preventDefault()
+                window.velo.browser.closeTab(tab.id)
+              }}
               onClick={() => select(tab.id)}
               onKeyDown={(event) => {
                 // Ignore keys bubbling from the nested close button. Its native Enter/Space
