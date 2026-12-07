@@ -1,0 +1,4417 @@
+﻿=== GIT BASELINE ===
+feature/phase5b-download-engine
+
+afdf534 Phase 4C + 5A: media detection and persistent download storage
+
+?? Apply-Stage4-Contract-Fix.ps1
+?? README.txt
+?? phase3b6.patch
+?? phase3b7.patch
+?? resources/bin/yt-dlp.exe
+?? src/main/downloads/DownloadFileManager.ts
+?? src/main/downloads/DownloadManager.ts
+?? src/main/downloads/DownloadQueue.ts
+?? src/main/downloads/HttpDownloadExecutor.ts
+?? tests/downloadFileManager.test.ts
+?? tests/downloadManager.test.ts
+?? tests/downloadManagerHttpContract.test.ts
+?? tests/downloadQueue.test.ts
+?? tests/httpDownloadExecutor.test.ts
+
+
+=== SOURCE FILE INVENTORY ===
+.\src\main\index.ts
+.\src\main\browser\browserRules.test.ts
+.\src\main\browser\browserRules.ts
+.\src\main\browser\browserSession.ts
+.\src\main\browser\favicon.test.ts
+.\src\main\browser\favicon.ts
+.\src\main\browser\googleAuth.test.ts
+.\src\main\browser\googleAuth.ts
+.\src\main\browser\rendererCrash.test.ts
+.\src\main\browser\rendererCrash.ts
+.\src\main\browser\TabManager.ts
+.\src\main\browser\UrlPolicy.test.ts
+.\src\main\browser\UrlPolicy.ts
+.\src\main\detection\.gitkeep
+.\src\main\downloads\.gitkeep
+.\src\main\downloads\createDownloadRepository.ts
+.\src\main\downloads\DownloadFileManager.ts
+.\src\main\downloads\DownloadManager.ts
+.\src\main\downloads\DownloadMigrations.ts
+.\src\main\downloads\DownloadQueue.ts
+.\src\main\downloads\DownloadRecovery.ts
+.\src\main\downloads\DownloadRepository.ts
+.\src\main\downloads\DownloadTypes.ts
+.\src\main\downloads\HttpDownloadExecutor.ts
+.\src\main\downloads\JsonDownloadRepository.ts
+.\src\main\downloads\SafeStorageDownloadSecretVault.ts
+.\src\main\downloads\SqliteDownloadRepository.ts
+.\src\main\extraction\.gitkeep
+.\src\main\ipc\registerBrowserHandlers.ts
+.\src\main\ipc\registerHandlers.ts
+.\src\main\media\Html5MediaDetector.ts
+.\src\main\media\html5MediaInspection.ts
+.\src\main\media\MediaDetectionCoordinator.ts
+.\src\main\media\NetworkMediaDetector.ts
+.\src\main\services\.gitkeep
+.\src\main\services\ShutdownCoordinator.test.ts
+.\src\main\services\ShutdownCoordinator.ts
+.\src\main\storage\.gitkeep
+.\src\main\utils\.gitkeep
+.\src\main\window\AppWindow.ts
+.\src\main\window\LayoutController.ts
+.\src\main\window\UiTrustPolicy.test.ts
+.\src\main\window\UiTrustPolicy.ts
+.\src\preload\index.ts
+.\src\renderer\index.html
+.\src\renderer\src\App.tsx
+.\src\renderer\src\env.d.ts
+.\src\renderer\src\main.tsx
+.\src\renderer\src\components\BottomBar.tsx
+.\src\renderer\src\components\DetectionDrawer.tsx
+.\src\renderer\src\components\DiagnosticsPanel.tsx
+.\src\renderer\src\components\DownloadRow.tsx
+.\src\renderer\src\components\Notice.tsx
+.\src\renderer\src\components\PageSlot.tsx
+.\src\renderer\src\components\SideRail.tsx
+.\src\renderer\src\components\TabStrip.tsx
+.\src\renderer\src\components\TitleBar.tsx
+.\src\renderer\src\components\Toolbar.tsx
+.\src\renderer\src\components\ui\Icons.tsx
+.\src\renderer\src\components\ui\primitives.tsx
+.\src\renderer\src\hooks\useBrowserBridge.ts
+.\src\renderer\src\lib\browserBridge.ts
+.\src\renderer\src\lib\format.ts
+.\src\renderer\src\lib\mediaPresentation.ts
+.\src\renderer\src\lib\tabPresentation.ts
+.\src\renderer\src\lib\validation.ts
+.\src\renderer\src\pages\.gitkeep
+.\src\renderer\src\pages\AboutPage.tsx
+.\src\renderer\src\pages\DownloadsPage.tsx
+.\src\renderer\src\pages\SettingsPage.tsx
+.\src\renderer\src\stores\.gitkeep
+.\src\renderer\src\stores\downloadsStore.ts
+.\src\renderer\src\stores\mediaStore.ts
+.\src\renderer\src\stores\settingsStore.ts
+.\src\renderer\src\stores\tabsStore.ts
+.\src\renderer\src\stores\uiStore.ts
+.\src\renderer\src\styles\index.css
+.\src\shared\browser.ts
+.\src\shared\downloads.ts
+.\src\shared\ipc-channels.ts
+.\src\shared\media.ts
+.\src\shared\schemas.ts
+.\src\shared\types.ts
+
+=== SOURCE FILE CONTENTS ===
+
+========================================
+FILE: .\package.json
+========================================
+{
+  "name": "velo",
+  "productName": "VELO",
+  "version": "0.1.0",
+  "description": "VELO - Universal Video Browser and Download Manager",
+  "private": true,
+  "main": "./out/main/index.js",
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "npm run typecheck && electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck:node": "tsc -p tsconfig.node.json --noEmit --composite false",
+    "typecheck:web": "tsc -p tsconfig.web.json --noEmit --composite false",
+    "typecheck": "npm run typecheck:node && npm run typecheck:web",
+    "test": "node --test src/main/browser/UrlPolicy.test.ts src/main/window/UiTrustPolicy.test.ts src/main/browser/browserRules.test.ts src/main/browser/googleAuth.test.ts src/main/browser/favicon.test.ts src/main/browser/rendererCrash.test.ts src/main/services/ShutdownCoordinator.test.ts tests/format.test.ts tests/downloads.test.ts tests/validation.test.ts tests/browserSchemas.test.ts tests/browserBridge.test.ts tests/mediaBridge.test.ts tests/mediaStore.test.ts tests/mediaPresentation.test.ts tests/browserStore.test.ts tests/uiStore.test.ts tests/tabPresentation.test.ts tests/mediaDetectionCoordinator.test.ts tests/mediaFrameCandidates.test.ts tests/networkMediaDetection.test.ts tests/streamingActivity.test.ts tests/html5MediaInspection.test.ts tests/html5MediaDetector.test.ts tests/downloadTypes.test.ts tests/sqliteDownloadRepository.test.ts tests/jsonDownloadRepository.test.ts tests/downloadRepositoryFactory.test.ts tests/downloadRecovery.test.ts"
+  },
+  "dependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^4.0.0",
+    "zustand": "^5.1.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4.1.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.0.0",
+    "electron": "45.6.0",
+    "electron-vite": "^6.0.0",
+    "postcss": "^8.5.0",
+    "tailwindcss": "^4.1.0",
+    "typescript": "~5.9.0",
+    "vite": "^8.0.0"
+  }
+}
+
+
+========================================
+FILE: .\src\main\browser\rendererCrash.test.ts
+========================================
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+// @ts-ignore -- Node's built-in TypeScript loader needs the explicit .ts extension
+import { getRendererCrashTransition } from './rendererCrash.ts'
+
+test('renderer crash stops loading and exits fullscreen only for the affected tab', () => {
+  assert.deepEqual(
+    getRendererCrashTransition('active', 'active'),
+    { crashed: true, loading: false, exitFullscreen: true }
+  )
+
+  assert.deepEqual(
+    getRendererCrashTransition('background', 'active'),
+    { crashed: true, loading: false, exitFullscreen: false }
+  )
+
+  assert.deepEqual(
+    getRendererCrashTransition('background', null),
+    { crashed: true, loading: false, exitFullscreen: false }
+  )
+})
+
+========================================
+FILE: .\src\main\browser\rendererCrash.ts
+========================================
+/**
+ * Pure state transition for a website renderer that has exited unexpectedly.
+ * Kept independent of Electron so the transition can be unit-tested.
+ */
+export interface RendererCrashTransition {
+  crashed: true
+  loading: false
+  exitFullscreen: boolean
+}
+
+export function getRendererCrashTransition(
+  tabId: string,
+  fullscreenTabId: string | null
+): RendererCrashTransition {
+  return {
+    crashed: true,
+    loading: false,
+    exitFullscreen: fullscreenTabId === tabId
+  }
+}
+
+========================================
+FILE: .\src\main\index.ts
+========================================
+import { app, dialog, Menu, session } from 'electron'
+import { createBrowserSession } from './browser/browserSession'
+import { TabManager } from './browser/TabManager'
+import { MediaDetectionCoordinator } from './media/MediaDetectionCoordinator'
+import { Html5MediaDetector } from './media/Html5MediaDetector'
+import { registerBrowserHandlers } from './ipc/registerBrowserHandlers'
+import { registerIpcHandlers } from './ipc/registerHandlers'
+import { ShutdownCoordinator } from './services/ShutdownCoordinator'
+import { AppWindow } from './window/AppWindow'
+import { join } from 'node:path'
+import type { DownloadRepository } from './downloads/DownloadRepository'
+import { SafeStorageDownloadSecretVault } from './downloads/SafeStorageDownloadSecretVault'
+import { createDownloadRepository } from './downloads/createDownloadRepository'
+import { recoverInterruptedDownloads } from './downloads/DownloadRecovery'
+
+let appWindow: AppWindow | null = null
+let tabManager: TabManager | null = null
+let quitReady = false
+let shutdownAttemptInProgress = false
+let downloadRepository: DownloadRepository | null = null
+
+/** Cleanup that must finish before VELO exits. Phase 5 adds the download-journal flush here. */
+const shutdown = new ShutdownCoordinator()
+
+function lockDownDefaultSession(): void {
+  const ses = session.defaultSession
+  ses.setPermissionRequestHandler((_contents, _permission, callback) => callback(false))
+  ses.setPermissionCheckHandler(() => false)
+}
+
+app.on('web-contents-created', (_event, contents) => {
+  // Never allow <webview>; deny popups by default (TabManager overrides this per website view).
+  contents.on('will-attach-webview', (event) => event.preventDefault())
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }))
+})
+
+async function bootstrap(): Promise<void> {
+  app.setAppUserModelId('com.velo.app')
+  Menu.setApplicationMenu(null)
+  lockDownDefaultSession()
+
+  const vault = await SafeStorageDownloadSecretVault.create()
+  const downloadDirectory = join(app.getPath('userData'), 'downloads')
+
+  const storage = await createDownloadRepository({
+    databasePath: join(downloadDirectory, 'velo.sqlite'),
+    jsonPath: join(downloadDirectory, 'downloads-fallback.json'),
+    vault
+  })
+
+  const repository = storage.repository
+  downloadRepository = repository
+
+  // Register immediately so even startup failures retain a safe cleanup path.
+  shutdown.registerCritical('download-repository-close', async () => {
+    const activeRepository = downloadRepository
+    if (!activeRepository) return
+
+    await activeRepository.close()
+
+    if (downloadRepository === activeRepository) {
+      downloadRepository = null
+    }
+  })
+
+  if (storage.backend === 'json') {
+    console.warn('[VELO] SQLite unavailable; JSON download storage selected.')
+  }
+
+  const recovery = await recoverInterruptedDownloads(repository)
+
+  if (recovery.recoveredIds.length > 0) {
+    console.info(
+      `[VELO] Recovered ${recovery.recoveredIds.length} interrupted download(s).`
+    )
+  }
+
+  appWindow = new AppWindow(() => app.quit(), () => quitReady)
+
+  const browserSession = createBrowserSession({
+    onDownloadIntercepted: (info, webContentsId) => tabManager?.handleInterceptedDownload(info, webContentsId),
+    onMediaRequest: (candidate, webContentsId) => tabManager?.handleMediaRequest(candidate, webContentsId),
+    onStreamingActivity: (activity, webContentsId) =>
+      tabManager?.handleStreamingActivity(activity, webContentsId)
+  })
+  const mediaDetection = new MediaDetectionCoordinator()
+
+  const html5MediaDetector = new Html5MediaDetector(mediaDetection, {
+    onSnapshot: (snapshot) => {
+      appWindow?.sendToUi({
+        type: 'media-state',
+        snapshot
+      })
+    },
+    onError: (tabId) => {
+      console.warn(`[VELO] HTML5 media inspection failed for tab ${tabId}.`)
+    }
+  })
+
+  tabManager = new TabManager({
+    host: appWindow,
+    layout: appWindow.layout,
+    session: browserSession,
+    mediaDetection,
+    html5MediaDetector
+  })
+
+  shutdown.register('browser-tabs', () => tabManager?.disposeAll())
+  shutdown.register('html5-media-detector', () => html5MediaDetector.dispose())
+  shutdown.register('media-detection', () => mediaDetection.dispose())
+
+  registerIpcHandlers(appWindow)
+  registerBrowserHandlers(appWindow, tabManager)
+  appWindow.open()
+}
+
+
+
+async function handleShutdownFailure(details: string): Promise<void> {
+  try {
+    const result = await dialog.showMessageBox({
+      type: 'error',
+      title: 'VELO could not close safely',
+      message: 'Download storage could not be closed safely.',
+      detail: details + '\n\nVELO will remain open. Your download database has not been intentionally discarded.',
+      buttons: ['Retry shutdown', 'Keep VELO open'],
+      defaultId: 0,
+      cancelId: 1
+    })
+
+    shutdownAttemptInProgress = false
+
+    if (result.response === 0) {
+      app.quit()
+    } else {
+      appWindow?.focus()
+    }
+  } catch (error) {
+    shutdownAttemptInProgress = false
+    console.error('[VELO] Unable to display shutdown failure dialog:', error)
+    appWindow?.focus()
+  }
+}
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', () => appWindow?.focus())
+  app.on('window-all-closed', () => app.quit())
+  app.on('before-quit', (event) => {
+    if (quitReady) {
+      appWindow?.dispose()
+      appWindow = null
+      return
+    }
+
+    event.preventDefault()
+
+    if (shutdownAttemptInProgress) return
+
+    shutdownAttemptInProgress = true
+
+    void shutdown.run().then(async (report) => {
+      if (report.criticalFailed.length > 0) {
+        const failures = report.failed
+          .filter((failure) => report.criticalFailed.includes(failure.name))
+          .map((failure) => `${failure.name}: ${failure.message}`)
+          .join('\n')
+
+        await handleShutdownFailure(
+          failures || 'A critical shutdown operation did not complete.'
+        )
+        return
+      }
+
+      shutdownAttemptInProgress = false
+
+      if (report.failed.length > 0 || report.timedOut.length > 0) {
+        console.warn('[VELO] Shutdown tasks had problems:', JSON.stringify(report))
+      }
+
+      quitReady = true
+      app.quit()
+    }).catch(async (error: unknown) => {
+      console.error('[VELO] Shutdown coordinator failed:', error)
+
+      await handleShutdownFailure(
+        error instanceof Error ? error.message : String(error)
+      )
+    })
+  })
+  void app.whenReady().then(bootstrap).catch(async (error: unknown) => {
+    console.error('[VELO] Application startup failed:', error)
+
+    const repository = downloadRepository
+
+    if (repository) {
+      try {
+        await repository.close()
+        if (downloadRepository === repository) {
+          downloadRepository = null
+        }
+      } catch (closeError) {
+        // Keep the reference so the critical shutdown handler can retry.
+        console.error(
+          '[VELO] Failed to close download storage after startup failure:',
+          closeError
+        )
+      }
+    }
+
+    app.quit()
+  })
+}
+
+========================================
+FILE: .\src\main\ipc\registerBrowserHandlers.ts
+========================================
+import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import type { BrowserState } from '@shared/browser'
+import type { MediaDetectionSnapshot } from '@shared/media'
+import { IpcChannels } from '@shared/ipc-channels'
+import { addressInputSchema, newTabInputSchema, tabIdSchema } from '@shared/schemas'
+import type { TabManager } from '../browser/TabManager'
+import type { AppWindow } from '../window/AppWindow'
+
+/**
+ * Browser commands from the trusted UI. Every handler checks the sender is the UI view's
+ * top frame and validates the payload. Website views have no preload, so they cannot reach these.
+ */
+export function registerBrowserHandlers(appWindow: AppWindow, tabs: TabManager): void {
+  const isTrusted = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
+    appWindow.isUiSender(event.sender) && event.senderFrame?.parent === null
+
+  ipcMain.handle(IpcChannels.browserGetState, (event): BrowserState => {
+    if (!isTrusted(event)) throw new Error('Untrusted IPC sender')
+    return tabs.getState()
+  })
+
+  ipcMain.handle(
+    IpcChannels.mediaGetSnapshot,
+    (event, payload: unknown): MediaDetectionSnapshot | null => {
+      if (!isTrusted(event)) throw new Error('Untrusted IPC sender')
+
+      const parsed = tabIdSchema.safeParse(payload)
+
+      if (!parsed.success) {
+        throw new Error('Invalid media snapshot tab id')
+      }
+
+      return tabs.getMediaSnapshot(parsed.data)
+    }
+  )
+
+  ipcMain.on(IpcChannels.browserNewTab, (event, payload: unknown) => {
+    if (!isTrusted(event)) return
+    const parsed = newTabInputSchema.safeParse(payload)
+    if (parsed.success) tabs.newTab(parsed.data)
+  })
+
+  ipcMain.on(IpcChannels.browserCloseTab, (event, payload: unknown) => {
+    if (!isTrusted(event)) return
+    const parsed = tabIdSchema.safeParse(payload)
+    if (parsed.success) tabs.closeTab(parsed.data)
+  })
+
+  ipcMain.on(IpcChannels.browserActivateTab, (event, payload: unknown) => {
+    if (!isTrusted(event)) return
+    const parsed = tabIdSchema.safeParse(payload)
+    if (parsed.success) tabs.activateTab(parsed.data)
+  })
+
+  ipcMain.on(IpcChannels.browserNavigate, (event, payload: unknown) => {
+    if (!isTrusted(event)) return
+    const parsed = addressInputSchema.safeParse(payload)
+    if (parsed.success) tabs.navigate(parsed.data)
+  })
+
+  ipcMain.on(IpcChannels.browserGoBack, (event) => {
+    if (isTrusted(event)) tabs.goBack()
+  })
+  ipcMain.on(IpcChannels.browserGoForward, (event) => {
+    if (isTrusted(event)) tabs.goForward()
+  })
+  ipcMain.on(IpcChannels.browserReload, (event) => {
+    if (isTrusted(event)) tabs.reload()
+  })
+  ipcMain.on(IpcChannels.browserStop, (event) => {
+    if (isTrusted(event)) tabs.stop()
+  })
+}
+
+========================================
+FILE: .\src\main\ipc\registerHandlers.ts
+========================================
+import { app, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
+import { IpcChannels } from '@shared/ipc-channels'
+import { pageBoundsSchema } from '@shared/schemas'
+import type { AppInfo, PageBounds, SecurityReport } from '@shared/types'
+import type { AppWindow } from '../window/AppWindow'
+
+/**
+ * Registers every IPC handler. Each one rejects callers that are not the
+ * top frame of the trusted UI view, and validates untrusted payloads.
+ */
+export function registerIpcHandlers(appWindow: AppWindow): void {
+  const isTrusted = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
+    appWindow.isUiSender(event.sender) && event.senderFrame?.parent === null
+
+  ipcMain.handle(IpcChannels.appGetInfo, (event): AppInfo => {
+    if (!isTrusted(event)) throw new Error('Untrusted IPC sender')
+    return {
+      name: app.getName(),
+      version: app.getVersion(),
+      electron: process.versions.electron,
+      chromium: process.versions.chrome,
+      node: process.versions.node,
+      v8: process.versions.v8,
+      platform: process.platform,
+      arch: process.arch,
+      isPackaged: app.isPackaged
+    }
+  })
+
+  ipcMain.handle(IpcChannels.securityGetReport, (event): SecurityReport => {
+    if (!isTrusted(event)) throw new Error('Untrusted IPC sender')
+    return appWindow.getSecurityReport()
+  })
+
+  ipcMain.handle(IpcChannels.layoutGetPageBounds, (event): PageBounds => {
+    if (!isTrusted(event)) throw new Error('Untrusted IPC sender')
+    return appWindow.layout.getPageBounds()
+  })
+
+  ipcMain.on(IpcChannels.layoutSetPageBounds, (event, payload: unknown) => {
+    if (!isTrusted(event)) return
+    const parsed = pageBoundsSchema.safeParse(payload)
+    if (!parsed.success) return
+    appWindow.layout.setPageBounds(parsed.data)
+  })
+}
+
+========================================
+FILE: .\src\main\services\ShutdownCoordinator.test.ts
+========================================
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+// @ts-ignore -- Node's built-in TypeScript loader needs the explicit .ts extension
+import { ShutdownCoordinator } from './ShutdownCoordinator.ts'
+
+test('runs tasks in registration order and reports them', async () => {
+  const order: string[] = []
+  const shutdown = new ShutdownCoordinator()
+  shutdown.register('first', () => {
+    order.push('first')
+  })
+  shutdown.register('second', async () => {
+    await new Promise((resolve) => setTimeout(resolve, 5))
+    order.push('second')
+  })
+  const report = await shutdown.run(500)
+  assert.deepEqual(order, ['first', 'second'])
+  assert.deepEqual(report, { completed: ['first', 'second'], failed: [], timedOut: [], criticalFailed: [] })
+})
+
+test('a failing task does not stop the others', async () => {
+  const shutdown = new ShutdownCoordinator()
+  let ran = false
+  shutdown.register('bad', () => {
+    throw new Error('boom')
+  })
+  shutdown.register('good', () => {
+    ran = true
+  })
+  const report = await shutdown.run(500)
+  assert.equal(ran, true)
+  assert.deepEqual(report.completed, ['good'])
+  assert.deepEqual(report.failed, [{ name: 'bad', message: 'boom' }])
+})
+
+test('a task that never finishes is abandoned after its time limit', async () => {
+  const shutdown = new ShutdownCoordinator()
+  shutdown.register('stuck', () => new Promise<void>(() => undefined))
+  shutdown.register('after', () => undefined)
+  const started = Date.now()
+  const report = await shutdown.run(50)
+  assert.deepEqual(report.timedOut, ['stuck'])
+  assert.deepEqual(report.completed, ['after'])
+  assert.ok(Date.now() - started < 1000)
+})
+
+test('run is idempotent and registration closes once shutdown starts', async () => {
+  const shutdown = new ShutdownCoordinator()
+  let count = 0
+  shutdown.register('once', () => {
+    count += 1
+  })
+  const [a, b] = await Promise.all([shutdown.run(200), shutdown.run(200)])
+  assert.equal(a, b)
+  assert.equal(count, 1)
+  assert.throws(() => shutdown.register('late', () => undefined), /after shutdown has started/)
+})
+test('critical tasks finish even when they exceed the ordinary timeout', async () => {
+  const shutdown = new ShutdownCoordinator()
+  const order: string[] = []
+
+  shutdown.register('ordinary', () =>
+    new Promise<void>(() => undefined)
+  )
+
+  shutdown.registerCritical('database-close', async () => {
+    await new Promise((resolve) => setTimeout(resolve, 80))
+    order.push('database-closed')
+  })
+
+  shutdown.register('after-critical', () => {
+    order.push('after-critical')
+  })
+
+  const report = await shutdown.run(20)
+
+  assert.deepEqual(report.timedOut, ['ordinary'])
+  assert.deepEqual(report.completed, [
+    'database-close',
+    'after-critical'
+  ])
+  assert.deepEqual(order, [
+    'database-closed',
+    'after-critical'
+  ])
+})
+
+test('a failed critical task blocks later cleanup and allows retry', async () => {
+  const shutdown = new ShutdownCoordinator()
+  let attempts = 0
+  let laterTaskRan = false
+
+  shutdown.registerCritical('database-close', () => {
+    attempts += 1
+
+    if (attempts === 1) {
+      throw new Error('database close failed')
+    }
+  })
+
+  shutdown.register('later-cleanup', () => {
+    laterTaskRan = true
+  })
+
+  const first = await shutdown.run(100)
+
+  assert.deepEqual(first.failed, [
+    { name: 'database-close', message: 'database close failed' }
+  ])
+  assert.equal(laterTaskRan, false)
+
+  const second = await shutdown.run(100)
+
+  assert.equal(attempts, 2)
+  assert.equal(laterTaskRan, true)
+  assert.deepEqual(second.failed, [])
+  assert.deepEqual(second.completed, [
+    'database-close',
+    'later-cleanup'
+  ])
+})
+
+test('critical tasks run first and successful critical tasks are not repeated on retry', async () => {
+  const shutdown = new ShutdownCoordinator()
+  const order: string[] = []
+  let databaseAttempts = 0
+
+  shutdown.register('browser-cleanup', () => {
+    order.push('browser-cleanup')
+  })
+
+  shutdown.registerCritical('first-critical', () => {
+    order.push('first-critical')
+  })
+
+  shutdown.registerCritical('database-close', () => {
+    order.push('database-close')
+    databaseAttempts += 1
+
+    if (databaseAttempts === 1) {
+      throw new Error('temporary database failure')
+    }
+  })
+
+  const first = await shutdown.run(100)
+
+  assert.deepEqual(order, ['first-critical', 'database-close'])
+  assert.deepEqual(first.criticalFailed, ['database-close'])
+
+  const second = await shutdown.run(100)
+
+  assert.deepEqual(order, [
+    'first-critical',
+    'database-close',
+    'database-close',
+    'browser-cleanup'
+  ])
+
+  assert.deepEqual(second.criticalFailed, [])
+  assert.deepEqual(second.completed, [
+    'first-critical',
+    'database-close',
+    'browser-cleanup'
+  ])
+})
+
+========================================
+FILE: .\src\main\services\ShutdownCoordinator.ts
+========================================
+/**
+ * Runs cleanup tasks when VELO quits.
+ * Critical tasks run first and must finish before ordinary cleanup.
+ * Ordinary tasks have bounded timeouts.
+ */
+export type ShutdownTask = () => void | Promise<void>
+
+interface RegisteredShutdownTask {
+  name: string
+  task: ShutdownTask
+  critical: boolean
+}
+
+export interface ShutdownReport {
+  completed: string[]
+  failed: Array<{ name: string; message: string }>
+  timedOut: string[]
+  criticalFailed: string[]
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+export class ShutdownCoordinator {
+  private readonly tasks: RegisteredShutdownTask[] = []
+  private readonly completedCriticalTasks = new Set<RegisteredShutdownTask>()
+  private pending: Promise<ShutdownReport> | null = null
+
+  register(name: string, task: ShutdownTask): void {
+    this.addTask(name, task, false)
+  }
+
+  registerCritical(name: string, task: ShutdownTask): void {
+    this.addTask(name, task, true)
+  }
+
+  private addTask(
+    name: string,
+    task: ShutdownTask,
+    critical: boolean
+  ): void {
+    if (this.pending !== null) {
+      throw new Error('Cannot register shutdown tasks after shutdown has started')
+    }
+
+    if (!name.trim() || this.tasks.some((entry) => entry.name === name)) {
+      throw new Error(`Invalid or duplicate shutdown task name: ${name}`)
+    }
+
+    this.tasks.push({ name, task, critical })
+  }
+
+  /** Concurrent calls share one execution; critical failures permit retry. */
+  run(timeoutMs = 4000): Promise<ShutdownReport> {
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 0) {
+      return Promise.reject(new Error('Invalid shutdown timeout'))
+    }
+
+    if (this.pending === null) {
+      const execution = this.execute(timeoutMs)
+      this.pending = execution
+
+      void execution.then(
+        (report) => {
+          if (
+            report.criticalFailed.length > 0 &&
+            this.pending === execution
+          ) {
+            this.pending = null
+          }
+        },
+        () => {
+          if (this.pending === execution) this.pending = null
+        }
+      )
+    }
+
+    return this.pending
+  }
+
+  private async execute(timeoutMs: number): Promise<ShutdownReport> {
+    const report: ShutdownReport = {
+      completed: [],
+      failed: [],
+      timedOut: [],
+      criticalFailed: []
+    }
+
+    // Critical operations always run first, irrespective of registration order.
+    for (const entry of this.tasks) {
+      if (!entry.critical) continue
+
+      if (this.completedCriticalTasks.has(entry)) {
+        report.completed.push(entry.name)
+        continue
+      }
+
+      try {
+        await Promise.resolve().then(entry.task)
+        this.completedCriticalTasks.add(entry)
+        report.completed.push(entry.name)
+      } catch (error) {
+        report.failed.push({
+          name: entry.name,
+          message: errorMessage(error)
+        })
+        report.criticalFailed.push(entry.name)
+
+        // Keep ordinary resources intact until critical storage work succeeds.
+        return report
+      }
+    }
+
+    // Best-effort cleanup is performed after all critical tasks succeed.
+    for (const entry of this.tasks) {
+      if (entry.critical) continue
+
+      let timer: ReturnType<typeof setTimeout> | undefined
+
+      const timeout = new Promise<'timeout'>((resolve) => {
+        timer = setTimeout(() => resolve('timeout'), timeoutMs)
+      })
+
+      try {
+        const outcome = await Promise.race([
+          Promise.resolve()
+            .then(entry.task)
+            .then(() => 'done' as const),
+          timeout
+        ])
+
+        if (outcome === 'timeout') {
+          report.timedOut.push(entry.name)
+        } else {
+          report.completed.push(entry.name)
+        }
+      } catch (error) {
+        report.failed.push({
+          name: entry.name,
+          message: errorMessage(error)
+        })
+      } finally {
+        if (timer !== undefined) clearTimeout(timer)
+      }
+    }
+
+    return report
+  }
+}
+
+
+========================================
+FILE: .\src\preload\index.ts
+========================================
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { BrowserApi, BrowserEvent } from '@shared/browser'
+import { IpcChannels } from '@shared/ipc-channels'
+import type { VeloApi } from '@shared/types'
+
+const browser: BrowserApi = {
+  getState: () => ipcRenderer.invoke(IpcChannels.browserGetState),
+  getMediaSnapshot: (tabId) => ipcRenderer.invoke(IpcChannels.mediaGetSnapshot, tabId),
+  newTab: (input) => ipcRenderer.send(IpcChannels.browserNewTab, input),
+  closeTab: (tabId) => ipcRenderer.send(IpcChannels.browserCloseTab, tabId),
+  activateTab: (tabId) => ipcRenderer.send(IpcChannels.browserActivateTab, tabId),
+  navigate: (input) => ipcRenderer.send(IpcChannels.browserNavigate, input),
+  goBack: () => ipcRenderer.send(IpcChannels.browserGoBack),
+  goForward: () => ipcRenderer.send(IpcChannels.browserGoForward),
+  reload: () => ipcRenderer.send(IpcChannels.browserReload),
+  stop: () => ipcRenderer.send(IpcChannels.browserStop),
+  onEvent: (listener) => {
+    // The event object is never handed to the page; only the payload the main process sent.
+    const handler = (_event: IpcRendererEvent, payload: BrowserEvent): void => listener(payload)
+    ipcRenderer.on(IpcChannels.browserEvent, handler)
+    return () => {
+      ipcRenderer.removeListener(IpcChannels.browserEvent, handler)
+    }
+  }
+}
+
+// The ONLY surface the UI can reach. No raw ipcRenderer is ever exposed.
+const api: VeloApi = {
+  getAppInfo: () => ipcRenderer.invoke(IpcChannels.appGetInfo),
+  getSecurityReport: () => ipcRenderer.invoke(IpcChannels.securityGetReport),
+  getPageBounds: () => ipcRenderer.invoke(IpcChannels.layoutGetPageBounds),
+  setPageBounds: (bounds) => ipcRenderer.send(IpcChannels.layoutSetPageBounds, bounds),
+  browser
+}
+
+contextBridge.exposeInMainWorld('velo', api)
+
+========================================
+FILE: .\src\renderer\src\App.tsx
+========================================
+import { useEffect, type ReactNode } from 'react'
+import { BottomBar } from './components/BottomBar'
+import { DetectionDrawer } from './components/DetectionDrawer'
+import { DiagnosticsPanel } from './components/DiagnosticsPanel'
+
+import { PageSlot } from './components/PageSlot'
+import { SideRail } from './components/SideRail'
+import { TitleBar } from './components/TitleBar'
+import { Toolbar } from './components/Toolbar'
+import { useBrowserBridge } from './hooks/useBrowserBridge'
+import { AboutPage } from './pages/AboutPage'
+import { DownloadsPage } from './pages/DownloadsPage'
+import { SettingsPage } from './pages/SettingsPage'
+import { useTabsStore } from './stores/tabsStore'
+import { useUiStore, type AppView } from './stores/uiStore'
+
+function renderPage(view: Exclude<AppView, 'browser'>): ReactNode {
+  switch (view) {
+    case 'downloads':
+      return <DownloadsPage />
+    case 'settings':
+      return <SettingsPage />
+    case 'about':
+      return <AboutPage />
+    case 'diagnostics':
+      return (
+        <div className="mx-auto max-w-2xl">
+          <DiagnosticsPanel />
+        </div>
+      )
+  }
+}
+
+/**
+ * Ctrl+T new tab, Ctrl+W close tab, Ctrl+L address bar, Ctrl+J downloads.
+ * While VELO's UI has focus, commands are sent to the main process.
+ * Website-focused shortcuts are handled separately by the main process.
+ */
+function useShortcuts(): void {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (!event.ctrlKey || event.altKey || event.shiftKey) return
+
+      const key = event.key.toLowerCase()
+
+      if (key === 't') {
+        event.preventDefault()
+        useUiStore.getState().setView('browser')
+        window.velo.browser.newTab()
+      } else if (key === 'w') {
+        event.preventDefault()
+        const activeTabId = useTabsStore.getState().activeTabId
+        if (activeTabId !== null) {
+          window.velo.browser.closeTab(activeTabId)
+        }
+      } else if (key === 'l') {
+        event.preventDefault()
+        const ui = useUiStore.getState()
+        ui.setView('browser')
+        ui.requestAddressFocus()
+      } else if (key === 'j') {
+        event.preventDefault()
+        useUiStore.getState().setView('downloads')
+      }
+    }
+
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+}
+
+export default function App() {
+  const view = useUiStore((state) => state.view)
+  const isBrowser = view === 'browser'
+
+  useBrowserBridge()
+  useShortcuts()
+
+  return (
+    <div className="flex h-full flex-col bg-velo-bg">
+      <TitleBar />
+
+      <div className="flex min-h-0 flex-1">
+        <SideRail />
+
+        <div className="flex min-w-0 flex-1 flex-col">
+          {isBrowser ? <Toolbar /> : null}
+
+          {/* The page slot stays mounted (hidden) on other pages so its bounds are always reported. */}
+          <div className={isBrowser ? 'flex min-h-0 flex-1' : 'hidden'}>
+            <PageSlot />
+            <DetectionDrawer />
+          </div>
+
+          {isBrowser ? null : (
+            <section className="min-h-0 flex-1 overflow-y-auto bg-velo-bg">{renderPage(view)}</section>
+          )}
+        </div>
+      </div>
+
+      <BottomBar />
+
+    </div>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\components\BottomBar.tsx
+========================================
+import { useMemo } from 'react'
+import { matchesFilter } from '@shared/downloads'
+import { formatSpeed } from '../lib/format'
+import { useDownloadsStore } from '../stores/downloadsStore'
+import { useTabsStore } from '../stores/tabsStore'
+import { useUiStore } from '../stores/uiStore'
+import { Notice } from './Notice'
+import { DownloadIcon } from './ui/Icons'
+
+/**
+ * Persistent bottom bar. Notifications appear in the left cell, replacing the
+ * ready/tab-count indicator. The bar is outside the native website page area.
+ */
+export function BottomBar() {
+  const items = useDownloadsStore((state) => state.items)
+  const tabCount = useTabsStore((state) => state.tabs.length)
+  const notice = useUiStore((state) => state.notice)
+  const detectionOpen = useUiStore((state) => state.detectionOpen)
+  const toggleDetection = useUiStore((state) => state.toggleDetection)
+  const setView = useUiStore((state) => state.setView)
+
+  const { activeCount, totalSpeed } = useMemo(() => {
+    const running = items.filter((item) => matchesFilter(item.status, 'active'))
+    const speed = running.reduce((sum, item) => sum + (item.speedBytesPerSec ?? 0), 0)
+    return { activeCount: running.length, totalSpeed: speed > 0 ? speed : null }
+  }, [items])
+
+  return (
+    <footer className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-t border-velo-border bg-velo-bg px-4">
+      <div className="flex min-w-0 items-center gap-2 text-xs text-velo-muted">
+        {notice ? (
+          <Notice />
+        ) : (
+          <>
+            <span className="h-2 w-2 shrink-0 rounded-full bg-velo-success" />
+            <span className="truncate">
+              Ready &middot; {tabCount} {tabCount === 1 ? 'tab' : 'tabs'}
+            </span>
+          </>
+        )}
+      </div>
+
+      <button
+        type="button"
+        aria-pressed={detectionOpen}
+        title="Detect downloadable media on this page"
+        onClick={toggleDetection}
+        className="app-no-drag inline-flex h-10 items-center gap-2.5 rounded-full bg-velo-accent px-6 text-sm font-semibold text-velo-bg shadow-[0_0_28px_-8px_var(--color-velo-accent)] transition-all duration-200 hover:-translate-y-px hover:bg-velo-accent-hover active:translate-y-0 active:scale-[0.98]"
+      >
+        <DownloadIcon size={18} />
+        Download
+      </button>
+
+      <button
+        type="button"
+        title="Open downloads"
+        onClick={() => setView('downloads')}
+        className="app-no-drag justify-self-end text-xs text-velo-muted transition-colors hover:text-velo-text"
+      >
+        {activeCount} active &middot; {formatSpeed(totalSpeed)}
+      </button>
+    </footer>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\components\DetectionDrawer.tsx
+========================================
+import { formatBytes } from '../lib/format'
+import {
+  formatMediaDuration,
+  formatMediaResolution
+} from '../lib/mediaPresentation'
+import { useMediaStore } from '../stores/mediaStore'
+import { useTabsStore } from '../stores/tabsStore'
+import { useUiStore } from '../stores/uiStore'
+import { CloseIcon, FilmIcon, ShieldIcon } from './ui/Icons'
+import { Badge, IconButton } from './ui/primitives'
+import type {
+  MediaDetectionSource,
+  MediaProtection
+} from '@shared/media'
+
+const SOURCE_LABELS: Record<MediaDetectionSource, string> = {
+  html5: 'HTML5 media',
+  network: 'Network request',
+  hls: 'HLS manifest',
+  dash: 'MPEG-DASH manifest',
+  'site-extractor': 'Site extractor'
+}
+
+const SOURCES = [
+  {
+    name: 'HTML5 page media',
+    detail: 'Video and audio elements in the current document',
+    active: true
+  },
+  {
+    name: 'Network requests',
+    detail: 'Direct media files observed during page loading',
+    active: true
+  },
+  {
+    name: 'Streaming manifests',
+    detail: 'HLS and MPEG-DASH playlist inspection',
+    active: true
+  },
+  {
+    name: 'Embedded player activity',
+    detail: 'Aggregated embedded streaming requests; not a download source',
+    active: true
+  },  {
+    name: 'Site extraction',
+    detail: 'Supported websites through the extraction engine',
+    active: false
+  }
+] as const
+
+function protectionLabel(protection: MediaProtection): string {
+  return protection === 'drm-protected'
+    ? 'DRM protected'
+    : 'Not verified'
+}
+
+function protectionTone(
+  protection: MediaProtection
+): 'danger' | 'warning' {
+  return protection === 'drm-protected'
+    ? 'danger'
+    : 'warning'
+}
+
+function EmptyMediaState({
+  title,
+  body
+}: {
+  title: string
+  body: string
+}) {
+  return (
+    <div className="rounded-xl border border-velo-border bg-velo-card px-5 py-8 text-center">
+      <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-velo-border bg-velo-surface text-velo-muted">
+        <FilmIcon size={22} />
+      </div>
+
+      <h3 className="mt-4 text-sm font-semibold text-velo-text">
+        {title}
+      </h3>
+
+      <p className="mt-2 text-xs leading-relaxed text-velo-muted">
+        {body}
+      </p>
+    </div>
+  )
+}
+
+export function DetectionDrawer() {
+  const open = useUiStore((state) => state.detectionOpen)
+  const close = useUiStore((state) => state.closeDetection)
+
+  const activeTab = useTabsStore((state) =>
+    state.tabs.find((tab) => tab.id === state.activeTabId) ?? null
+  )
+
+  const browserStatus = useTabsStore((state) => state.status)
+
+  const snapshot = useMediaStore((state) =>
+    activeTab
+      ? state.snapshotsByTabId[activeTab.id]
+      : undefined
+  )
+
+  const candidates = snapshot?.candidates ?? []
+  const streamingActivities = snapshot?.streamingActivities ?? []
+  const detectionCount = candidates.length + streamingActivities.length
+
+  return (
+    <aside
+      aria-label="Media detection"
+      aria-hidden={!open}
+      inert={!open}
+      style={{ width: open ? 360 : 0 }}
+      className={`shrink-0 overflow-hidden bg-velo-surface transition-[width] duration-200 ease-out ${
+        open ? 'border-l border-velo-border' : ''
+      }`}
+    >
+      <div className="flex h-full w-[360px] flex-col">
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-velo-border px-4">
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="text-sm font-semibold text-velo-text">
+              Media detection
+            </h2>
+
+            <Badge tone="accent">
+              {detectionCount} found
+            </Badge>
+          </div>
+
+          <IconButton label="Close detection panel" onClick={close}>
+            <CloseIcon size={16} />
+          </IconButton>
+        </div>
+
+        <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+          <p className="truncate text-xs text-velo-muted">
+            Current tab:{' '}
+            <span className="text-velo-text">
+              {activeTab?.title ?? 'No active tab'}
+            </span>
+          </p>
+
+          {!activeTab ? (
+            <EmptyMediaState
+              title="No active tab"
+              body="Open a browser tab to inspect its media."
+            />
+          ) : !activeTab.hasPage ? (
+            <EmptyMediaState
+              title="Open a website"
+              body="Navigate to a page containing video or audio to inspect its media."
+            />
+          ) : !snapshot ? (
+            <EmptyMediaState
+              title="Media snapshot unavailable"
+              body={
+                browserStatus === 'unavailable'
+                  ? 'The browser engine is currently unavailable.'
+                  : 'The initial media snapshot has not arrived yet. Try reloading the page if detection does not become available.'
+              }
+            />
+          ) : candidates.length === 0 && streamingActivities.length === 0 ? (
+            <EmptyMediaState
+              title="No media detected"
+              body="No supported media or embedded streaming activity has been detected in this document. Try starting playback and checking again."
+            />
+          ) : (
+            <div className="space-y-3" aria-live="polite">
+              {streamingActivities.map((activity) => (
+                <article
+                  key={`streaming-${activity.provider}`}
+                  className="rounded-xl border border-velo-border bg-velo-card p-3"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold text-velo-text">
+                        Embedded streaming activity
+                      </h3>
+
+                      <p className="mt-1 text-[11px] text-velo-muted">
+                        {activity.provider === 'youtube'
+                          ? 'YouTube embedded player'
+                          : 'Embedded media player'}
+                      </p>
+                    </div>
+
+                    <Badge tone="accent">
+                      Streaming
+                    </Badge>
+                  </div>
+
+                  <div className="mt-3 rounded-lg border border-velo-border bg-velo-surface px-3 py-3">
+                    <p className="text-xs font-medium text-velo-text">
+                      Playback requests observed
+                    </p>
+
+                    <p className="mt-1 text-[11px] leading-relaxed text-velo-muted">
+                      VELO recognized an embedded player streaming request pattern.
+                      Repeated requests are aggregated into this single activity.
+                    </p>
+                  </div>
+
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-velo-border pt-3">
+                    <p className="text-[11px] text-velo-muted">
+                      Protection status
+                    </p>
+
+                    <Badge tone="warning">
+                      Not verified
+                    </Badge>
+                  </div>
+
+                  <p className="mt-2 text-[11px] leading-relaxed text-velo-muted">
+                    This is an informational activity signal, not a direct media
+                    file or a download candidate. VELO does not bypass DRM or
+                    protected playback.
+                  </p>
+                </article>
+              ))}
+
+              {candidates.map((candidate) => {
+                const isVideo = candidate.kind === 'video'
+                const isProtected =
+                  candidate.protection === 'drm-protected'
+
+                const title =
+                  candidate.title ??
+                  (isVideo
+                    ? 'Video'
+                    : candidate.kind === 'audio'
+                      ? 'Audio'
+                      : 'Media')
+
+                const format =
+                  candidate.mimeType ??
+                  candidate.container?.toUpperCase() ??
+                  'Format unknown'
+
+                const resolution = formatMediaResolution(
+                  candidate.kind,
+                  candidate.width,
+                  candidate.height
+                )
+
+                return (
+                  <article
+                    key={candidate.id}
+                    className="rounded-xl border border-velo-border bg-velo-card p-3"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="truncate text-sm font-semibold text-velo-text">
+                          {title}
+                        </h3>
+
+                        <p className="mt-1 truncate text-[11px] text-velo-muted">
+                          {SOURCE_LABELS[candidate.source]}
+                        </p>
+                      </div>
+
+                      <Badge tone="accent">
+                        {candidate.kind.toUpperCase()}
+                      </Badge>
+                    </div>
+
+                    <div className="mt-3 rounded-lg border border-velo-border bg-velo-surface px-3 py-2">
+                      <p className="text-[10px] tracking-wider text-velo-muted uppercase">
+                        Format
+                      </p>
+
+                      <p className="mt-1 truncate text-xs font-medium text-velo-text">
+                        {format}
+                      </p>
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-2 gap-x-3 gap-y-3">
+                      {resolution !== null ? (
+                        <div className="min-w-0">
+                          <p className="text-[10px] text-velo-muted">
+                            Resolution
+                          </p>
+                          <p className="mt-1 truncate text-xs text-velo-text">
+                            {resolution}
+                          </p>
+                        </div>
+                      ) : null}
+
+                      <div className="min-w-0">
+                        <p className="text-[10px] text-velo-muted">
+                          Duration
+                        </p>
+                        <p className="mt-1 text-xs text-velo-text">
+                          {formatMediaDuration(candidate.durationSeconds)}
+                        </p>
+                      </div>
+
+                      <div className="min-w-0">
+                        <p className="text-[10px] text-velo-muted">
+                          File size
+                        </p>
+                        <p className="mt-1 text-xs text-velo-text">
+                          {formatBytes(candidate.sizeBytes)}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex items-center justify-between gap-2 border-t border-velo-border pt-3">
+                      <p className="text-[11px] text-velo-muted">
+                        Protection
+                      </p>
+
+                      <Badge tone={protectionTone(candidate.protection)}>
+                        {protectionLabel(candidate.protection)}
+                      </Badge>
+                    </div>
+
+                    {isProtected ? (
+                      <p className="mt-2 text-[11px] leading-relaxed text-velo-danger">
+                        This protected stream is not available for downloading.
+                      </p>
+                    ) : (
+                      <p className="mt-2 text-[11px] leading-relaxed text-velo-muted">
+                        Protection has not been verified. Download actions are not available yet.
+                      </p>
+                    )}
+                  </article>
+                )
+              })}
+            </div>
+          )}
+
+          <section>
+            <h3 className="mb-2 text-[11px] font-medium tracking-wider text-velo-muted uppercase">
+              Detection sources
+            </h3>
+
+            <ul className="space-y-2">
+              {SOURCES.map((source) => (
+                <li
+                  key={source.name}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-velo-border bg-velo-card px-3 py-2.5"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-[13px] text-velo-text">
+                      {source.name}
+                    </p>
+
+                    <p className="truncate text-[11px] text-velo-muted">
+                      {source.detail}
+                    </p>
+                  </div>
+
+                  <Badge tone={source.active ? 'success' : 'neutral'}>
+                    {source.active ? 'Active' : 'Planned'}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          </section>
+        </div>
+
+        <div className="flex shrink-0 items-start gap-2.5 border-t border-velo-border p-4 text-[11px] leading-relaxed text-velo-muted">
+          <ShieldIcon size={16} className="mt-0.5 shrink-0" />
+
+          <p>
+            HTML5 inspection does not verify protection status. VELO never
+            bypasses DRM, paywalls or login restrictions.
+          </p>
+        </div>
+      </div>
+    </aside>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\components\DiagnosticsPanel.tsx
+========================================
+import { useCallback, useEffect, useState } from 'react'
+
+type Status = 'pass' | 'fail'
+
+interface CheckResult {
+  id: string
+  label: string
+  status: Status
+  detail: string
+}
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms))
+
+async function runChecks(): Promise<CheckResult[]> {
+  const results: CheckResult[] = []
+  const add = (id: string, label: string, ok: boolean, detail: string): void => {
+    results.push({ id, label, status: ok ? 'pass' : 'fail', detail })
+  }
+
+  // 1. Preload bridge
+  const hasBridge = typeof window.velo === 'object' && window.velo !== null
+  add('bridge', 'Preload bridge exposed', hasBridge, hasBridge ? 'window.velo is available' : 'window.velo is missing - preload did not load')
+  if (!hasBridge) return results
+
+  // 2. IPC round trip
+  try {
+    const info = await window.velo.getAppInfo()
+    add('ipc', 'IPC round-trip (invoke)', true, `${info.name} ${info.version} | Electron ${info.electron} | Chromium ${info.chromium} | Node ${info.node}`)
+  } catch (error) {
+    add('ipc', 'IPC round-trip (invoke)', false, String(error))
+  }
+
+  // 3. Node.js must not leak into the UI
+  const leaked = ['require', 'process', 'module', 'Buffer'].filter((name) => Reflect.has(globalThis, name))
+  add('isolation', 'Node.js not exposed to the UI', leaked.length === 0, leaked.length === 0 ? 'no require / process / Buffer in the page' : `leaked: ${leaked.join(', ')}`)
+
+  // 4. webPreferences the main process actually applied
+  try {
+    const report = await window.velo.getSecurityReport()
+    const ok = report.contextIsolation && !report.nodeIntegration && report.sandbox && report.webSecurity
+    add('prefs', 'Secure webPreferences applied', ok, `contextIsolation=${report.contextIsolation} nodeIntegration=${report.nodeIntegration} sandbox=${report.sandbox} webSecurity=${report.webSecurity}`)
+  } catch (error) {
+    add('prefs', 'Secure webPreferences applied', false, String(error))
+  }
+
+  // 5. Content Security Policy
+  const csp = document.querySelector<HTMLMetaElement>('meta[http-equiv="Content-Security-Policy"]')?.content ?? ''
+  const cspOk = csp.includes("default-src 'self'") && !csp.includes('__CSP_')
+  add('csp', 'Content-Security-Policy present', cspOk, cspOk ? 'policy installed, placeholders resolved' : 'policy missing or placeholders unresolved')
+
+  // 6. Tailwind theme pipeline
+  const probe = document.createElement('div')
+  probe.className = 'bg-velo-bg'
+  document.body.appendChild(probe)
+  const color = getComputedStyle(probe).backgroundColor
+  probe.remove()
+  add('theme', 'Tailwind theme compiled', color === 'rgb(10, 10, 15)', `bg-velo-bg resolves to ${color}`)
+
+  // 7. Page-slot bounds: what the UI measured vs. what the main process stored
+  try {
+    await sleep(300)
+    const el = document.getElementById('page-slot')
+    if (!el) throw new Error('#page-slot not found')
+    const rect = el.getBoundingClientRect()
+    const mine = { x: Math.round(rect.x), y: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) }
+    const main = await window.velo.getPageBounds()
+    const same = mine.x === main.x && mine.y === main.y && mine.width === main.width && mine.height === main.height
+    add('layout', 'Page-slot bounds reach main process', same, `UI ${mine.width}x${mine.height} @ ${mine.x},${mine.y} | main ${main.width}x${main.height} @ ${main.x},${main.y}`)
+  } catch (error) {
+    add('layout', 'Page-slot bounds reach main process', false, String(error))
+  }
+
+  return results
+}
+
+export function DiagnosticsPanel() {
+  const [results, setResults] = useState<CheckResult[]>([])
+  const [running, setRunning] = useState(false)
+
+  const run = useCallback(async () => {
+    setRunning(true)
+    try {
+      setResults(await runChecks())
+    } finally {
+      setRunning(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void run()
+  }, [run])
+
+  const passed = results.filter((r) => r.status === 'pass').length
+
+  return (
+    <section className="p-5">
+      <div className="flex items-center justify-between">
+        <h2 className="text-sm font-semibold tracking-wide text-velo-text">Environment diagnostics</h2>
+        <button
+          type="button"
+          onClick={() => void run()}
+          disabled={running}
+          className="app-no-drag rounded-md border border-velo-border bg-velo-card px-3 py-1 text-xs text-velo-text transition-colors hover:border-velo-accent disabled:opacity-50"
+        >
+          {running ? 'Running...' : 'Re-run'}
+        </button>
+      </div>
+
+      <p className="mt-1 text-xs text-velo-muted">
+        {results.length > 0 ? `${passed} of ${results.length} checks passed` : 'Running checks...'}
+      </p>
+
+      <ul className="mt-4 space-y-2">
+        {results.map((r) => (
+          <li key={r.id} className="rounded-lg border border-velo-border bg-velo-card p-3">
+            <div className="flex items-center gap-2">
+              <span className={r.status === 'pass' ? 'h-2 w-2 rounded-full bg-velo-success' : 'h-2 w-2 rounded-full bg-velo-danger'} />
+              <span className="text-[13px] font-medium text-velo-text">{r.label}</span>
+              <span className={r.status === 'pass' ? 'ml-auto text-[11px] text-velo-success' : 'ml-auto text-[11px] text-velo-danger'}>
+                {r.status === 'pass' ? 'PASS' : 'FAIL'}
+              </span>
+            </div>
+            <p className="mt-1.5 font-mono text-[11px] leading-snug break-words text-velo-muted select-text">{r.detail}</p>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\components\DownloadRow.tsx
+========================================
+import type { ReactNode } from 'react'
+import type { DownloadAction, DownloadItemView, DownloadStatus } from '@shared/downloads'
+import { formatBytes, formatEta, formatSpeed, progressPercent } from '../lib/format'
+import {
+  AlertIcon,
+  CloseIcon,
+  ExternalIcon,
+  FilmIcon,
+  FolderIcon,
+  PauseIcon,
+  PlayIcon,
+  ReloadIcon,
+  TrashIcon
+} from './ui/Icons'
+import { Badge, IconButton } from './ui/primitives'
+
+type StatusTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
+
+const STATUS_META: Record<DownloadStatus, { label: string; tone: StatusTone }> = {
+  queued: { label: 'Queued', tone: 'neutral' },
+  downloading: { label: 'Downloading', tone: 'accent' },
+  paused: { label: 'Paused', tone: 'warning' },
+  merging: { label: 'Merging', tone: 'accent' },
+  completed: { label: 'Completed', tone: 'success' },
+  failed: { label: 'Failed', tone: 'danger' },
+  cancelled: { label: 'Cancelled', tone: 'neutral' }
+}
+
+const ACTION_META: Record<DownloadAction, { label: string; icon: ReactNode }> = {
+  pause: { label: 'Pause', icon: <PauseIcon size={16} /> },
+  resume: { label: 'Resume', icon: <PlayIcon size={16} /> },
+  cancel: { label: 'Cancel', icon: <CloseIcon size={16} /> },
+  retry: { label: 'Retry', icon: <ReloadIcon size={16} /> },
+  remove: { label: 'Remove from list', icon: <TrashIcon size={16} /> },
+  'open-file': { label: 'Open file', icon: <ExternalIcon size={16} /> },
+  'open-folder': { label: 'Show in folder', icon: <FolderIcon size={16} /> }
+}
+
+/** Only the controls that are valid for this job right now (capability-aware). */
+function availableActions(item: DownloadItemView): DownloadAction[] {
+  const actions: DownloadAction[] = []
+  switch (item.status) {
+    case 'downloading':
+      if (item.canPause) actions.push('pause')
+      actions.push('cancel')
+      break
+    case 'paused':
+      if (item.canResume) actions.push('resume')
+      actions.push('cancel')
+      break
+    case 'queued':
+    case 'merging':
+      actions.push('cancel')
+      break
+    case 'failed':
+    case 'cancelled':
+      actions.push('retry', 'remove')
+      break
+    case 'completed':
+      if (item.filePath !== null) actions.push('open-file', 'open-folder')
+      actions.push('remove')
+      break
+  }
+  return actions
+}
+
+function sizeText(item: DownloadItemView): string | null {
+  if (item.totalBytes !== null) {
+    if (item.status === 'completed') return formatBytes(item.totalBytes)
+    return `${formatBytes(item.receivedBytes)} of ${formatBytes(item.totalBytes)}`
+  }
+  if (item.receivedBytes > 0) return `${formatBytes(item.receivedBytes)} (total size unknown)`
+  return null
+}
+
+interface DownloadRowProps {
+  item: DownloadItemView
+  onAction: (action: DownloadAction, id: string) => void
+}
+
+/**
+ * One download. It shows only real values from the store and leaves out anything unknown.
+ * The thumbnail is drawn only when it is an embedded image (the page's CSP blocks remote images).
+ */
+export function DownloadRow({ item, onAction }: DownloadRowProps) {
+  const status = STATUS_META[item.status]
+  const percent = progressPercent(item.receivedBytes, item.totalBytes)
+  const inProgress = item.status === 'downloading' || item.status === 'paused' || item.status === 'merging'
+  const thumbnail =
+    item.thumbnailUrl !== null && item.thumbnailUrl.startsWith('data:image/') ? item.thumbnailUrl : null
+
+  const details: string[] = []
+  if (item.resolution !== null) details.push(item.resolution)
+  if (item.container !== null) details.push(item.container.toUpperCase())
+  const size = sizeText(item)
+  if (size !== null) details.push(size)
+
+  return (
+    <div className="flex items-center gap-4 rounded-xl border border-velo-border bg-velo-card p-4">
+      <div className="flex h-14 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-velo-border bg-velo-surface text-velo-muted">
+        {thumbnail !== null ? (
+          <img src={thumbnail} alt="" className="h-full w-full object-cover" />
+        ) : (
+          <FilmIcon size={22} />
+        )}
+      </div>
+
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-2.5">
+          <p className="min-w-0 truncate text-sm font-medium text-velo-text" title={item.fileName}>
+            {item.fileName}
+          </p>
+          <Badge tone={status.tone}>{status.label}</Badge>
+        </div>
+
+        {details.length > 0 ? <p className="mt-1 truncate text-xs text-velo-muted">{details.join(' Â· ')}</p> : null}
+
+        {inProgress ? (
+          <div className="mt-2.5">
+            {percent !== null ? (
+              <div className="flex items-center gap-3">
+                <div
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(percent)}
+                  className="h-1.5 flex-1 overflow-hidden rounded-full bg-velo-surface"
+                >
+                  <div className="h-full rounded-full bg-velo-accent transition-[width] duration-300" style={{ width: `${percent}%` }} />
+                </div>
+                <span className="w-10 text-right text-xs text-velo-muted tabular-nums">{Math.round(percent)}%</span>
+              </div>
+            ) : (
+              <p className="text-xs text-velo-muted">Progress unavailable: total size unknown</p>
+            )}
+            {item.status === 'downloading' ? (
+              <p className="mt-1.5 text-xs text-velo-muted">
+                {formatSpeed(item.speedBytesPerSec)} Â· ETA {formatEta(item.etaSeconds)}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        {item.status === 'failed' && item.errorMessage !== null ? (
+          <p className="mt-2 flex items-start gap-1.5 text-xs text-velo-danger">
+            <AlertIcon size={14} className="mt-px shrink-0" />
+            <span className="min-w-0 break-words select-text">{item.errorMessage}</span>
+          </p>
+        ) : null}
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1">
+        {availableActions(item).map((action) => (
+          <IconButton key={action} label={ACTION_META[action].label} onClick={() => onAction(action, item.id)}>
+            {ACTION_META[action].icon}
+          </IconButton>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\components\Notice.tsx
+========================================
+import { useEffect, useState } from 'react'
+import { useUiStore } from '../stores/uiStore'
+
+/**
+ * Inline notification for the persistent bottom bar.
+ * It deliberately has no fixed positioning or z-index because native website
+ * views are layered above the renderer DOM.
+ */
+export function Notice() {
+  const notice = useUiStore((state) => state.notice)
+  const clearNotice = useUiStore((state) => state.clearNotice)
+  const [visible, setVisible] = useState(false)
+
+  useEffect(() => {
+    if (!notice) {
+      setVisible(false)
+      return
+    }
+
+    const frame = requestAnimationFrame(() => setVisible(true))
+    const timer = window.setTimeout(() => clearNotice(notice.id), 3500)
+
+    return () => {
+      cancelAnimationFrame(frame)
+      window.clearTimeout(timer)
+    }
+  }, [notice, clearNotice])
+
+  if (!notice) return null
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={`min-w-0 flex-1 max-h-10 overflow-hidden break-words text-xs leading-4 text-velo-text line-clamp-2 transition-opacity duration-200 ${
+        visible ? 'opacity-100' : 'opacity-0'
+      }`}
+    >
+      {notice.text}
+    </div>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\components\PageSlot.tsx
+========================================
+import { useEffect, useRef } from 'react'
+import { useTabsStore } from '../stores/tabsStore'
+import { useUiStore } from '../stores/uiStore'
+import { ArrowRightIcon, SearchIcon } from './ui/Icons'
+import { Badge, PhaseBadge } from './ui/primitives'
+
+const UPCOMING_FEATURES = [
+  {
+    label: 'Media detection',
+    phase: 4,
+    description: 'Identify supported media available on the pages you visit.'
+  },
+  {
+    label: 'Download manager',
+    phase: 5,
+    description: 'Manage downloads and continue supported transfers.'
+  }
+] as const
+
+/**
+ * Website view bounds and the VELO landing page shown when a tab has not
+ * navigated yet. The main process sizes the active WebContentsView to match.
+ */
+export function PageSlot() {
+  const ref = useRef<HTMLDivElement>(null)
+  const browserStatus = useTabsStore((state) => state.status)
+  const requestAddressFocus = useUiStore((state) => state.requestAddressFocus)
+
+  const statusTone =
+    browserStatus === 'ready' ? 'success' : browserStatus === 'unavailable' ? 'danger' : 'neutral'
+
+  const statusLabel =
+    browserStatus === 'ready'
+      ? 'Browser ready'
+      : browserStatus === 'unavailable'
+        ? 'Browser unavailable'
+        : 'Connecting'
+
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+
+    let frame = 0
+    const report = (): void => {
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => {
+        const rect = el.getBoundingClientRect()
+        window.velo.setPageBounds({
+          x: Math.max(0, Math.round(rect.x)),
+          y: Math.max(0, Math.round(rect.y)),
+          width: Math.max(0, Math.round(rect.width)),
+          height: Math.max(0, Math.round(rect.height))
+        })
+      })
+    }
+
+    const observer = new ResizeObserver(report)
+    observer.observe(el)
+    window.addEventListener('resize', report)
+    report()
+
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', report)
+      cancelAnimationFrame(frame)
+    }
+  }, [])
+
+  return (
+    <main
+      id="page-slot"
+      ref={ref}
+      aria-label="New tab"
+      className="relative flex min-w-0 flex-1 items-center justify-center overflow-y-auto bg-velo-bg"
+    >
+      <div className="flex w-full max-w-2xl flex-col items-center px-8 py-12 text-center">
+        <div className="flex items-center gap-4">
+          <svg width="48" height="48" viewBox="0 0 20 20" aria-hidden="true">
+            <rect width="20" height="20" rx="6" fill="var(--color-velo-accent)" />
+            <path d="M8 6.2v7.6a.6.6 0 0 0 .92.5l6-3.8a.6.6 0 0 0 0-1l-6-3.8A.6.6 0 0 0 8 6.2z" fill="#0a0a0f" />
+          </svg>
+
+          <div className="text-left">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-3xl font-semibold tracking-[0.2em] text-velo-text">VELO</h1>
+              <Badge tone={statusTone}>{statusLabel}</Badge>
+            </div>
+            <p className="mt-1 text-sm text-velo-muted">
+              A fresh page for wherever you're headed.
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={requestAddressFocus}
+          className="app-no-drag group mt-9 flex h-14 w-full max-w-xl items-center gap-3 rounded-xl border border-velo-border bg-velo-card px-4 text-sm text-velo-muted transition-colors hover:border-velo-accent hover:bg-velo-surface hover:text-velo-text focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-velo-accent"
+          aria-label="Search or enter a website. Focus the address bar."
+        >
+          <SearchIcon size={19} />
+          <span className="min-w-0 flex-1 text-left">Search or enter a website</span>
+          <kbd className="rounded-md border border-velo-border bg-velo-surface px-2 py-1 text-xs text-velo-muted">
+            Ctrl L
+          </kbd>
+          <ArrowRightIcon size={17} className="transition-transform group-hover:translate-x-0.5" />
+        </button>
+
+        <p className="mt-3 text-xs text-velo-muted">
+          You can also type directly into the address bar above.
+        </p>
+
+        <div className="mt-12 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
+          {UPCOMING_FEATURES.map((item) => (
+            <section
+              key={item.label}
+              className="rounded-xl border border-velo-border bg-velo-surface p-4 text-left"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-medium text-velo-text">{item.label}</h2>
+                <PhaseBadge phase={item.phase} />
+              </div>
+              <p className="mt-2 text-xs leading-relaxed text-velo-muted">
+                {item.description}
+              </p>
+            </section>
+          ))}
+        </div>
+
+        <p className="mt-9 text-xs text-velo-muted">
+          Ctrl + L focuses the address bar Â· Ctrl + T opens a new tab
+        </p>
+      </div>
+    </main>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\components\SideRail.tsx
+========================================
+import { useMemo, type ReactNode } from 'react'
+import { matchesFilter } from '@shared/downloads'
+import { useDownloadsStore } from '../stores/downloadsStore'
+import { useUiStore, type AppView } from '../stores/uiStore'
+import { DownloadIcon, GlobeIcon, InfoIcon, PulseIcon, SlidersIcon } from './ui/Icons'
+
+interface RailButtonProps {
+  view: AppView
+  label: string
+  badge?: number
+  children: ReactNode
+}
+
+function RailButton({ view, label, badge = 0, children }: RailButtonProps) {
+  const current = useUiStore((state) => state.view)
+  const setView = useUiStore((state) => state.setView)
+  const active = current === view
+
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-current={active ? 'page' : undefined}
+      onClick={() => setView(view)}
+      className={`app-no-drag relative flex h-10 w-10 items-center justify-center rounded-xl transition-colors ${
+        active ? 'bg-velo-card text-velo-text' : 'text-velo-muted hover:bg-velo-card/60 hover:text-velo-text'
+      }`}
+    >
+      {active ? <span className="absolute top-2.5 -left-[7px] h-5 w-[3px] rounded-r-full bg-velo-accent" /> : null}
+      {children}
+      {badge > 0 ? (
+        <span className="absolute -top-0.5 -right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-velo-accent px-1 text-[10px] font-semibold text-velo-bg">
+          {badge}
+        </span>
+      ) : null}
+    </button>
+  )
+}
+
+export function SideRail() {
+  const items = useDownloadsStore((state) => state.items)
+  const pending = useMemo(
+    () => items.filter((item) => matchesFilter(item.status, 'active') || matchesFilter(item.status, 'queued')).length,
+    [items]
+  )
+
+  return (
+    <nav aria-label="Main navigation" className="flex w-14 shrink-0 flex-col items-center justify-between border-r border-velo-border bg-velo-bg py-3">
+      <div className="flex flex-col items-center gap-1.5">
+        <RailButton view="browser" label="Browser">
+          <GlobeIcon />
+        </RailButton>
+        <RailButton view="downloads" label="Downloads (Ctrl+J)" badge={pending}>
+          <DownloadIcon />
+        </RailButton>
+        <RailButton view="settings" label="Settings">
+          <SlidersIcon />
+        </RailButton>
+      </div>
+      <div className="flex flex-col items-center gap-1.5">
+        <RailButton view="diagnostics" label="Diagnostics">
+          <PulseIcon />
+        </RailButton>
+        <RailButton view="about" label="About VELO">
+          <InfoIcon />
+        </RailButton>
+      </div>
+    </nav>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\components\TabStrip.tsx
+========================================
+import { useEffect, useRef, useState } from 'react'
+import { MAX_TABS } from '@shared/browser'
+import { useTabsStore } from '../stores/tabsStore'
+import { useUiStore } from '../stores/uiStore'
+import { AlertIcon, CloseIcon, GlobeIcon, PlusIcon } from './ui/Icons'
+import { IconButton } from './ui/primitives'
+import {
+  describeTab,
+  resolvePendingFocus,
+  rovingTabId,
+  scrollOffsetToReveal,
+  tabIdForKey,
+  wheelScrollAmount,
+  type PendingFocus
+} from '../lib/tabPresentation'
+
+function focusTab(list: HTMLDivElement | null, id: string): void {
+  const elements = list?.querySelectorAll<HTMLElement>('[data-tab-id]')
+  if (!elements) return
+
+  for (const element of elements) {
+    if (element.dataset.tabId === id) {
+      element.focus()
+      return
+    }
+  }
+}
+
+function TabFavicon({ url }: { url: string | null }) {
+  const [failed, setFailed] = useState(false)
+
+  if (url === null || failed) {
+    return <GlobeIcon size={14} className="shrink-0" />
+  }
+
+  return (
+    <img
+      src={url}
+      alt=""
+      aria-hidden="true"
+      width={14}
+      height={14}
+      draggable={false}
+      loading="lazy"
+      decoding="async"
+      referrerPolicy="no-referrer"
+      onError={() => setFailed(true)}
+      className="h-[14px] w-[14px] shrink-0 rounded-[3px] object-contain"
+    />
+  )
+}
+
+/**
+ * Tab strip. It only displays the tabs owned by the main process and sends commands back;
+ * the new state arrives as a snapshot through the browser bridge.
+ */
+export function TabStrip() {
+  const tabs = useTabsStore((state) => state.tabs)
+  const activeTabId = useTabsStore((state) => state.activeTabId)
+  const status = useTabsStore((state) => state.status)
+  const setView = useUiStore((state) => state.setView)
+  const listRef = useRef<HTMLDivElement>(null)
+  const pendingFocusRef = useRef<PendingFocus | null>(null)
+  const atLimit = tabs.length >= MAX_TABS
+  const ready = status === 'ready'
+  const tabIds = tabs.map((tab) => tab.id)
+  const tabStopId = rovingTabId(tabIds, activeTabId)
+
+  useEffect(() => {
+    const list = listRef.current
+    if (!list || activeTabId === null) return
+    const active = list.querySelector<HTMLElement>(`[data-tab-id="${activeTabId}"]`)
+    if (!active) return
+    const left = active.offsetLeft
+    const nextScrollLeft = scrollOffsetToReveal(left, active.offsetWidth, list.scrollLeft, list.clientWidth)
+    if (nextScrollLeft !== null) list.scrollLeft = nextScrollLeft
+  }, [activeTabId, tabs.length])
+
+  useEffect(() => {
+    const list = listRef.current
+    if (!list) return
+
+    const handleWheel = (event: WheelEvent): void => {
+      const amount = wheelScrollAmount(event, list.scrollWidth, list.clientWidth)
+      if (amount !== 0) list.scrollLeft += amount
+    }
+
+    // Keep the listener local to the tab strip and passive: never cancel the page's
+    // default wheel behavior or interfere with scrolling outside this element.
+    list.addEventListener('wheel', handleWheel, { passive: true })
+    return () => list.removeEventListener('wheel', handleWheel)
+  }, [])
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current
+    if (pending === null) return
+
+    const decision = resolvePendingFocus(pending, tabs.map((tab) => tab.id), activeTabId, Date.now())
+    if (!decision.clear && decision.focusTabId === null) return
+
+    if (decision.clear) pendingFocusRef.current = null
+    if (decision.focusTabId === null) return
+
+    const list = listRef.current
+    if (!list) return
+
+    // A deleted tab normally leaves focus on body. Do not pull focus back from another
+    // control (such as the address bar) if the user moved elsewhere before the snapshot arrived.
+    const activeElement = document.activeElement
+    const focusStillBelongsToTabStrip =
+      document.hasFocus() &&
+      (activeElement === document.body || activeElement === document.documentElement || list.contains(activeElement))
+    if (!focusStillBelongsToTabStrip) return
+
+    focusTab(list, decision.focusTabId)
+  }, [tabs, activeTabId])
+
+  const select = (id: string): void => {
+    window.velo.browser.activateTab(id)
+    setView('browser')
+  }
+
+  const handleAdd = (): void => {
+    window.velo.browser.newTab()
+    setView('browser')
+  }
+
+  return (
+    <div className="flex min-w-0 items-center gap-1">
+      <div ref={listRef} role="tablist" className="relative flex min-w-0 items-center gap-1 overflow-hidden">
+        {tabs.map((tab) => {
+          const active = tab.id === activeTabId
+          const description = describeTab(tab)
+          return (
+            <div
+              key={tab.id}
+              data-tab-id={tab.id}
+              role="tab"
+              aria-selected={active}
+              aria-label={description.label}
+              title={description.tooltip}
+              tabIndex={tab.id === tabStopId ? 0 : -1}
+              onAuxClick={(event) => {
+                if (event.button !== 1) return
+                event.preventDefault()
+                window.velo.browser.closeTab(tab.id)
+              }}
+              onClick={() => select(tab.id)}
+              onKeyDown={(event) => {
+                // Ignore keys bubbling from the nested close button. Its native Enter/Space
+                // activation must remain independent from tab activation.
+                if (event.target !== event.currentTarget) return
+                if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+
+                if (
+                  event.key === 'ArrowLeft' ||
+                  event.key === 'ArrowRight' ||
+                  event.key === 'Home' ||
+                  event.key === 'End'
+                ) {
+                  event.preventDefault()
+                  const targetId = tabIdForKey(tabIds, tab.id, event.key)
+                  if (targetId !== null) {
+                    select(targetId)
+                    focusTab(listRef.current, targetId)
+                  }
+                  return
+                }
+
+                if (event.key === 'Delete') {
+                  event.preventDefault()
+                  pendingFocusRef.current = { closedTabId: tab.id, requestedAt: Date.now() }
+                  window.velo.browser.closeTab(tab.id)
+                  return
+                }
+
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  select(tab.id)
+                }
+              }}
+              className={`app-no-drag group flex h-8 w-44 min-w-[72px] shrink cursor-default items-center gap-2 rounded-lg border px-2.5 text-[12px] transition-colors ${
+                active
+                  ? 'border-velo-border bg-velo-card text-velo-text'
+                  : 'border-transparent text-velo-muted hover:bg-velo-surface hover:text-velo-text'
+              }`}
+            >
+              {description.indicator === 'crashed' ? (
+                <AlertIcon size={14} className="shrink-0 text-velo-danger" />
+              ) : description.indicator === 'loading' ? (
+                <svg
+                  width={14}
+                  height={14}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={3}
+                  strokeLinecap="round"
+                  aria-hidden="true"
+                  className="h-[14px] w-[14px] shrink-0 animate-spin motion-reduce:animate-none text-velo-accent"
+                >
+                  <circle cx="12" cy="12" r="9" strokeOpacity="0.25" />
+                  <path d="M21 12a9 9 0 0 0-9-9" />
+                </svg>
+              ) : (
+                <TabFavicon
+                  key={tab.faviconUrl ?? 'no-favicon'}
+                  url={tab.faviconUrl}
+                />
+              )}
+              <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+              <button
+                type="button"
+                title="Close tab"
+                aria-label={`Close ${tab.title}`}
+                tabIndex={-1}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  window.velo.browser.closeTab(tab.id)
+                }}
+                className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-velo-muted transition-opacity hover:bg-velo-border hover:text-velo-text focus-visible:opacity-100 ${
+                  active ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                }`}
+              >
+                <CloseIcon size={12} />
+              </button>
+            </div>
+          )
+        })}
+      </div>
+      <IconButton
+        label={atLimit ? `Tab limit reached (${MAX_TABS})` : 'New tab (Ctrl+T)'}
+        onClick={handleAdd}
+        disabled={atLimit || !ready}
+      >
+        <PlusIcon size={16} />
+      </IconButton>
+    </div>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\components\TitleBar.tsx
+========================================
+import { TabStrip } from './TabStrip'
+
+/**
+ * Custom title bar. The native Windows caption buttons are drawn over the right
+ * edge by Electron (titleBarOverlay), hence the right padding. Empty space is the drag area;
+ * every interactive child opts out with app-no-drag.
+ */
+export function TitleBar() {
+  return (
+    <header className="app-drag flex h-10 shrink-0 items-center border-b border-velo-border bg-velo-bg pr-[140px] pl-3">
+      <div className="flex shrink-0 items-center gap-2.5 pr-4">
+        <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+          <rect width="20" height="20" rx="6" fill="var(--color-velo-accent)" />
+          <path d="M8 6.2v7.6a.6.6 0 0 0 .92.5l6-3.8a.6.6 0 0 0 0-1l-6-3.8A.6.6 0 0 0 8 6.2z" fill="#0a0a0f" />
+        </svg>
+        <span className="text-[13px] font-semibold tracking-[0.22em] text-velo-text">VELO</span>
+      </div>
+      <TabStrip />
+      <div className="h-full min-w-4 flex-1" />
+    </header>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\components\Toolbar.tsx
+========================================
+import { useEffect, useRef, useState } from 'react'
+import { useTabsStore } from '../stores/tabsStore'
+import { useSettingsStore } from '../stores/settingsStore'
+import { useUiStore } from '../stores/uiStore'
+import { ArrowLeftIcon, ArrowRightIcon, DownloadIcon, FilmIcon, HomeIcon, ReloadIcon, SearchIcon, StopIcon } from './ui/Icons'
+import { IconButton } from './ui/primitives'
+
+/**
+ * Remembers the latest handled request across Toolbar unmounts.
+ * This allows a focus request received while another page is open to be handled
+ * when the Toolbar mounts, without repeating old requests on ordinary remounts.
+ */
+let lastHandledAddressFocusRequest = 0
+
+/**
+ * Browser toolbar. Navigation commands are sent to the main-process browser engine.
+ * Address-bar input is forwarded to the existing main-process navigation policy.
+ */
+export function Toolbar() {
+  const activeTabId = useTabsStore((state) => state.activeTabId)
+  const activeUrl = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.url ?? '')
+  const hasPage = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.hasPage ?? false)
+  const canGoBack = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.canGoBack ?? false)
+  const canGoForward = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.canGoForward ?? false)
+  const loading = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.loading ?? false)
+  const crashed = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.crashed ?? false)
+  const homePage = useSettingsStore((state) => state.homePage)
+  const detectionOpen = useUiStore((state) => state.detectionOpen)
+  const addressFocusRequest = useUiStore((state) => state.addressFocusRequest)
+  const toggleDetection = useUiStore((state) => state.toggleDetection)
+  const setView = useUiStore((state) => state.setView)
+  const [draft, setDraft] = useState(activeUrl)
+  const addressInputRef = useRef<HTMLInputElement>(null)
+
+  // Handle new focus requests, including requests made while the Toolbar was unmounted.
+  useEffect(() => {
+    if (addressFocusRequest <= lastHandledAddressFocusRequest) return
+
+    lastHandledAddressFocusRequest = addressFocusRequest
+    addressInputRef.current?.focus()
+  }, [addressFocusRequest])
+
+  // Each tab has its own address; show it when the active tab changes.
+  useEffect(() => {
+    setDraft(activeUrl)
+  }, [activeTabId, activeUrl])
+
+  const submit = (): void => {
+    const input = draft.trim()
+    if (input === '') return
+
+    window.velo.browser.navigate(input)
+    setView('browser')
+  }
+
+  return (
+    <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-velo-border bg-velo-bg px-3">
+      <IconButton label="Back" onClick={() => window.velo.browser.goBack()} disabled={!hasPage || !canGoBack}>
+        <ArrowLeftIcon />
+      </IconButton>
+      <IconButton label="Forward" onClick={() => window.velo.browser.goForward()} disabled={!hasPage || !canGoForward}>
+        <ArrowRightIcon />
+      </IconButton>
+      <IconButton
+        label={crashed ? 'Reload crashed page' : 'Reload'}
+        onClick={() => window.velo.browser.reload()}
+        disabled={!hasPage || loading}
+      >
+        <ReloadIcon />
+      </IconButton>
+      <IconButton label="Stop loading" onClick={() => window.velo.browser.stop()} disabled={!hasPage || !loading}>
+        <StopIcon />
+      </IconButton>
+      <IconButton
+        label="Home"
+        onClick={() => {
+          window.velo.browser.navigate(homePage)
+          setView('browser')
+        }}
+        disabled={activeTabId === null}
+      >
+        <HomeIcon />
+      </IconButton>
+
+      <label className="mx-2 flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-xl border border-velo-border bg-velo-card px-3 text-velo-muted transition-colors focus-within:border-velo-accent focus-within:text-velo-text">
+        <SearchIcon size={16} className="shrink-0" />
+        <input
+          ref={addressInputRef}
+          id="address-bar"
+          type="text"
+          value={draft}
+          spellCheck={false}
+          autoComplete="off"
+          placeholder="Search or enter address"
+          onChange={(event) => setDraft(event.target.value)}
+          onFocus={(event) => event.currentTarget.select()}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') submit()
+            if (event.key === 'Escape') {
+              setDraft(activeUrl)
+              event.currentTarget.blur()
+            }
+          }}
+          className="min-w-0 flex-1 bg-transparent text-sm text-velo-text outline-none select-text placeholder:text-velo-muted"
+        />
+      </label>
+
+      <IconButton label="Media detection" active={detectionOpen} onClick={toggleDetection}>
+        <FilmIcon />
+      </IconButton>
+      <IconButton label="Downloads (Ctrl+J)" onClick={() => setView('downloads')}>
+        <DownloadIcon />
+      </IconButton>
+    </div>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\components\ui\Icons.tsx
+========================================
+import type { ReactNode } from 'react'
+
+interface IconProps {
+  size?: number
+  className?: string
+}
+
+function createIcon(children: ReactNode) {
+  return function Icon({ size = 18, className }: IconProps) {
+    return (
+      <svg
+        width={size}
+        height={size}
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth={1.8}
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        className={className}
+      >
+        {children}
+      </svg>
+    )
+  }
+}
+
+export const ArrowLeftIcon = createIcon(
+  <>
+    <path d="M19 12H5" />
+    <path d="m12 19-7-7 7-7" />
+  </>
+)
+export const ArrowRightIcon = createIcon(
+  <>
+    <path d="M5 12h14" />
+    <path d="m12 5 7 7-7 7" />
+  </>
+)
+export const ReloadIcon = createIcon(
+  <>
+    <path d="M21 12a9 9 0 1 1-3-6.7" />
+    <path d="M21 4v5h-5" />
+  </>
+)
+export const StopIcon = createIcon(<rect x="6" y="6" width="12" height="12" rx="1.5" />)
+export const HomeIcon = createIcon(
+  <>
+    <path d="m3 11 9-8 9 8" />
+    <path d="M5 10v10h14V10" />
+    <path d="M10 20v-6h4v6" />
+  </>
+)
+export const GlobeIcon = createIcon(
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M3 12h18" />
+    <path d="M12 3a14 14 0 0 1 0 18" />
+    <path d="M12 3a14 14 0 0 0 0 18" />
+  </>
+)
+export const SearchIcon = createIcon(
+  <>
+    <circle cx="11" cy="11" r="7" />
+    <path d="m20 20-3.5-3.5" />
+  </>
+)
+export const DownloadIcon = createIcon(
+  <>
+    <path d="M12 4v11" />
+    <path d="m7 11 5 5 5-5" />
+    <path d="M5 20h14" />
+  </>
+)
+export const FolderIcon = createIcon(
+  <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+)
+export const SlidersIcon = createIcon(
+  <>
+    <path d="M4 6h10" />
+    <path d="M18 6h2" />
+    <circle cx="16" cy="6" r="2" />
+    <path d="M4 12h2" />
+    <path d="M10 12h10" />
+    <circle cx="8" cy="12" r="2" />
+    <path d="M4 18h10" />
+    <path d="M18 18h2" />
+    <circle cx="16" cy="18" r="2" />
+  </>
+)
+export const InfoIcon = createIcon(
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5" />
+    <path d="M12 8h.01" />
+  </>
+)
+export const CloseIcon = createIcon(
+  <>
+    <path d="M6 6l12 12" />
+    <path d="M18 6 6 18" />
+  </>
+)
+export const PlusIcon = createIcon(
+  <>
+    <path d="M12 5v14" />
+    <path d="M5 12h14" />
+  </>
+)
+export const PulseIcon = createIcon(<path d="M3 12h4l3-8 4 16 3-8h4" />)
+export const FilmIcon = createIcon(
+  <>
+    <rect x="3" y="4" width="18" height="16" rx="2" />
+    <path d="m10 9 5 3-5 3z" />
+  </>
+)
+export const PauseIcon = createIcon(
+  <>
+    <path d="M8 5v14" />
+    <path d="M16 5v14" />
+  </>
+)
+export const PlayIcon = createIcon(<path d="M7 4v16l13-8z" />)
+export const TrashIcon = createIcon(
+  <>
+    <path d="M4 7h16" />
+    <path d="M9 7V4h6v3" />
+    <path d="M6 7l1 13h10l1-13" />
+  </>
+)
+export const ExternalIcon = createIcon(
+  <>
+    <path d="M14 4h6v6" />
+    <path d="M20 4 10 14" />
+    <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
+  </>
+)
+export const CheckIcon = createIcon(<path d="m5 12 5 5 9-10" />)
+export const ShieldIcon = createIcon(<path d="M12 3 5 6v6c0 4.5 3 8 7 9 4-1 7-4.5 7-9V6z" />)
+export const LockIcon = createIcon(
+  <>
+    <rect x="5" y="11" width="14" height="9" rx="2" />
+    <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+  </>
+)
+export const ChevronRightIcon = createIcon(<path d="m9 6 6 6-6 6" />)
+export const AlertIcon = createIcon(
+  <>
+    <path d="M12 4 3 20h18z" />
+    <path d="M12 10v4" />
+    <path d="M12 17h.01" />
+  </>
+)
+
+========================================
+FILE: .\src\renderer\src\components\ui\primitives.tsx
+========================================
+import type { ReactNode } from 'react'
+
+/** Shared input styling for text fields and selects. */
+export const fieldClass =
+  'app-no-drag h-9 rounded-lg border border-velo-border bg-velo-card px-3 text-sm text-velo-text outline-none transition-colors select-text placeholder:text-velo-muted focus:border-velo-accent [color-scheme:dark]'
+
+interface IconButtonProps {
+  label: string
+  onClick?: () => void
+  disabled?: boolean
+  active?: boolean
+  className?: string
+  children: ReactNode
+}
+
+export function IconButton({ label, onClick, disabled = false, active = false, className = '', children }: IconButtonProps) {
+  const state = active ? 'bg-velo-card text-velo-text' : 'text-velo-muted'
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className={`app-no-drag inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg transition-colors enabled:hover:bg-velo-card enabled:hover:text-velo-text disabled:cursor-not-allowed disabled:opacity-40 ${state} ${className}`}
+    >
+      {children}
+    </button>
+  )
+}
+
+type BadgeTone = 'neutral' | 'accent' | 'success' | 'warning' | 'danger'
+
+const BADGE_TONES: Record<BadgeTone, string> = {
+  neutral: 'border-velo-border bg-velo-card text-velo-muted',
+  accent: 'border-velo-accent/40 bg-velo-accent/10 text-velo-accent-hover',
+  success: 'border-velo-success/40 bg-velo-success/10 text-velo-success',
+  warning: 'border-velo-warning/40 bg-velo-warning/10 text-velo-warning',
+  danger: 'border-velo-danger/40 bg-velo-danger/10 text-velo-danger'
+}
+
+export function Badge({ tone = 'neutral', children }: { tone?: BadgeTone; children: ReactNode }) {
+  return (
+    <span
+      className={`inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-medium tracking-wider whitespace-nowrap uppercase ${BADGE_TONES[tone]}`}
+    >
+      {children}
+    </span>
+  )
+}
+
+/** Marks a control or feature whose behaviour arrives in a later development phase. */
+export function PhaseBadge({ phase }: { phase: number }) {
+  return <Badge tone="warning">Phase {phase}</Badge>
+}
+
+interface PageHeaderProps {
+  title: string
+  subtitle?: string
+  actions?: ReactNode
+}
+
+export function PageHeader({ title, subtitle, actions }: PageHeaderProps) {
+  return (
+    <div className="flex items-start justify-between gap-4 border-b border-velo-border px-8 py-6">
+      <div className="min-w-0">
+        <h1 className="text-xl font-semibold tracking-tight text-velo-text">{title}</h1>
+        {subtitle ? <p className="mt-1 text-sm text-velo-muted">{subtitle}</p> : null}
+      </div>
+      {actions ? <div className="flex shrink-0 items-center gap-2">{actions}</div> : null}
+    </div>
+  )
+}
+
+export function Card({ className = '', children }: { className?: string; children: ReactNode }) {
+  return <section className={`rounded-xl border border-velo-border bg-velo-card ${className}`}>{children}</section>
+}
+
+interface EmptyStateProps {
+  icon: ReactNode
+  title: string
+  body: string
+  children?: ReactNode
+}
+
+export function EmptyState({ icon, title, body, children }: EmptyStateProps) {
+  return (
+    <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+      <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-velo-border bg-velo-card text-velo-muted">
+        {icon}
+      </div>
+      <h2 className="mt-5 text-base font-semibold text-velo-text">{title}</h2>
+      <p className="mt-2 max-w-sm text-sm leading-relaxed text-velo-muted">{body}</p>
+      {children ? <div className="mt-5">{children}</div> : null}
+    </div>
+  )
+}
+
+interface SwitchProps {
+  checked: boolean
+  onChange: (next: boolean) => void
+  label: string
+}
+
+export function Switch({ checked, onChange, label }: SwitchProps) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      onClick={() => onChange(!checked)}
+      className={`app-no-drag relative h-6 w-11 shrink-0 rounded-full border transition-colors ${
+        checked ? 'border-velo-accent bg-velo-accent' : 'border-velo-border bg-velo-surface'
+      }`}
+    >
+      <span
+        className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-velo-text transition-transform ${
+          checked ? 'translate-x-[18px]' : 'translate-x-0'
+        }`}
+      />
+    </button>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\env.d.ts
+========================================
+/// <reference types="vite/client" />
+import type { VeloApi } from '@shared/types'
+
+declare global {
+  interface Window {
+    velo: VeloApi
+  }
+}
+
+export {}
+
+========================================
+FILE: .\src\renderer\src\hooks\useBrowserBridge.ts
+========================================
+import { useEffect, useRef } from 'react'
+import { startBrowserBridge } from '../lib/browserBridge'
+import { useMediaStore } from '../stores/mediaStore'
+import { useTabsStore } from '../stores/tabsStore'
+import { useUiStore } from '../stores/uiStore'
+
+interface PendingNotice {
+  text: string
+  receivedAt: number
+}
+
+const NOTICE_FULLSCREEN_MAX_AGE_MS = 10_000
+
+/**
+ * Mirrors browser state and sanitized media snapshots from the main process.
+ * Notifications are held while HTML5 fullscreen covers the VELO interface.
+ */
+export function useBrowserBridge(): void {
+  const fullscreenRef = useRef(useTabsStore.getState().fullscreen)
+  const pendingNoticeRef = useRef<PendingNotice | null>(null)
+
+  useEffect(() => {
+    const api = window.velo?.browser
+
+    if (!api) {
+      useTabsStore.getState().markUnavailable()
+      useMediaStore.getState().retainTabs([])
+      useUiStore.getState().showNotice('The browser engine is not available.')
+      return
+    }
+
+    return startBrowserBridge(api, {
+      onState: (state) => {
+        const wasFullscreen = fullscreenRef.current
+
+        if (!wasFullscreen && state.fullscreen) {
+          const currentNotice = useUiStore.getState().notice
+
+          if (currentNotice) {
+            pendingNoticeRef.current = {
+              text: currentNotice.text,
+              receivedAt: currentNotice.createdAt
+            }
+          }
+        }
+
+        // Remove snapshots belonging to tabs that no longer exist.
+        useMediaStore.getState().retainTabs(
+          state.tabs.map((tab) => tab.id)
+        )
+
+        useTabsStore.getState().applyState(state)
+        fullscreenRef.current = state.fullscreen
+
+        if (wasFullscreen && !state.fullscreen) {
+          const pending = pendingNoticeRef.current
+          pendingNoticeRef.current = null
+
+          if (pending) {
+            const age = Date.now() - pending.receivedAt
+
+            if (age >= 0 && age < NOTICE_FULLSCREEN_MAX_AGE_MS) {
+              useUiStore.getState().showNotice(pending.text)
+            }
+          }
+        }
+      },
+
+      onMediaSnapshot: (snapshot) => {
+        useMediaStore.getState().applySnapshot(snapshot)
+      },
+
+      onNotice: (text) => {
+        if (fullscreenRef.current) {
+          pendingNoticeRef.current = {
+            text,
+            receivedAt: Date.now()
+          }
+          return
+        }
+
+        useUiStore.getState().showNotice(text)
+      },
+
+      onCommand: (command) => {
+        switch (command) {
+          case 'focus-address': {
+            const ui = useUiStore.getState()
+            ui.setView('browser')
+            ui.requestAddressFocus()
+            break
+          }
+
+          case 'open-downloads':
+            useUiStore.getState().setView('downloads')
+            break
+        }
+      },
+
+      onUnavailable: () => {
+        useTabsStore.getState().markUnavailable()
+        useMediaStore.getState().retainTabs([])
+        useUiStore.getState().showNotice('The browser engine is not available.')
+      }
+    })
+  }, [])
+}
+
+========================================
+FILE: .\src\renderer\src\lib\browserBridge.ts
+========================================
+/**
+ * Connects the browser engine in the main process to the renderer.
+ *
+ * The main process owns browser tabs and media candidates.
+ * The renderer mirrors their sanitized snapshots only.
+ *
+ * Startup subscribes before requesting browser state. Once the first
+ * browser snapshot is known, media snapshots are fetched for every live
+ * tab. Live media events are accepted only for known tabs.
+ */
+import type { BrowserApi, BrowserEvent, BrowserState, UiCommand } from '@shared/browser'
+import type { MediaDetectionSnapshot } from '@shared/media'
+
+export interface BrowserBridgeHandlers {
+  onState(state: BrowserState): void
+  onMediaSnapshot(snapshot: MediaDetectionSnapshot): void
+  onNotice(text: string): void
+  onCommand(command: UiCommand): void
+  onUnavailable(): void
+}
+
+/** Starts listening. Returns stop(), which is safe to call more than once. */
+export function startBrowserBridge(
+  api: Pick<BrowserApi, 'getState' | 'getMediaSnapshot' | 'onEvent'>,
+  handlers: BrowserBridgeHandlers
+): () => void {
+  let stopped = false
+  let sawState = false
+
+  const liveTabIds = new Set<string>()
+  const requestedMediaSnapshots = new Set<string>()
+
+  /**
+   * Reconcile live tabs and request one initial media snapshot for each.
+   * Pending answers for tabs that have since closed are discarded.
+   */
+  const syncMediaSnapshots = (state: BrowserState): void => {
+    const nextTabIds = new Set(state.tabs.map((tab) => tab.id))
+
+    for (const tabId of requestedMediaSnapshots) {
+      if (!nextTabIds.has(tabId)) {
+        requestedMediaSnapshots.delete(tabId)
+      }
+    }
+
+    liveTabIds.clear()
+
+    for (const tabId of nextTabIds) {
+      liveTabIds.add(tabId)
+    }
+
+    for (const tab of state.tabs) {
+      if (requestedMediaSnapshots.has(tab.id)) continue
+
+      requestedMediaSnapshots.add(tab.id)
+
+      void Promise.resolve()
+        .then(() => (stopped ? null : api.getMediaSnapshot(tab.id)))
+        .then((snapshot) => {
+          if (
+            !stopped &&
+            snapshot !== null &&
+            snapshot !== undefined &&
+            liveTabIds.has(tab.id)
+          ) {
+            handlers.onMediaSnapshot(snapshot)
+          }
+        })
+        .catch(() => {
+          // Browser state remains usable even if one media snapshot is unavailable.
+        })
+    }
+  }
+
+  const applyState = (state: BrowserState): void => {
+    sawState = true
+    syncMediaSnapshots(state)
+    handlers.onState(state)
+  }
+
+  const unsubscribe = api.onEvent((event: BrowserEvent) => {
+    if (stopped) return
+
+    switch (event.type) {
+      case 'state':
+        applyState(event.state)
+        break
+
+      case 'media-state':
+        if (liveTabIds.has(event.snapshot.tabId)) {
+          handlers.onMediaSnapshot(event.snapshot)
+        }
+        break
+
+      case 'notice':
+        handlers.onNotice(event.text)
+        break
+
+      case 'command':
+        handlers.onCommand(event.command)
+        break
+    }
+  })
+
+  void Promise.resolve()
+    .then(() => (stopped ? null : api.getState()))
+    .then(
+      (state) => {
+        if (state !== null && !stopped && !sawState) {
+          applyState(state)
+        }
+      },
+      () => {
+        if (!stopped && !sawState) handlers.onUnavailable()
+      }
+    )
+
+  return () => {
+    if (stopped) return
+
+    stopped = true
+    liveTabIds.clear()
+    requestedMediaSnapshots.clear()
+    unsubscribe()
+  }
+}
+
+========================================
+FILE: .\src\renderer\src\lib\format.ts
+========================================
+/** Display helpers. Pure functions with no imports so they can be unit-tested directly. */
+
+const DASH = '\u2014'
+const UNITS = ['B', 'KB', 'MB', 'GB', 'TB'] as const
+
+/** Human-readable size. Returns "Unknown" rather than inventing a number. */
+export function formatBytes(bytes: number | null): string {
+  if (bytes === null || !Number.isFinite(bytes) || bytes < 0) return 'Unknown'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < UNITS.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2
+  return `${value.toFixed(digits)} ${UNITS[unit]}`
+}
+
+export function formatSpeed(bytesPerSecond: number | null): string {
+  if (bytesPerSecond === null || !Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return DASH
+  return `${formatBytes(bytesPerSecond)}/s`
+}
+
+export function formatEta(seconds: number | null): string {
+  if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return DASH
+  const total = Math.round(seconds)
+  if (total < 60) return `${total}s`
+  if (total < 3600) return `${Math.floor(total / 60)}m ${total % 60}s`
+  return `${Math.floor(total / 3600)}h ${Math.floor((total % 3600) / 60)}m`
+}
+
+/** 0-100, or null when the total size is unknown. */
+export function progressPercent(received: number, total: number | null): number | null {
+  if (total === null || total <= 0) return null
+  return Math.min(100, Math.max(0, (received / total) * 100))
+}
+
+========================================
+FILE: .\src\renderer\src\lib\mediaPresentation.ts
+========================================
+/** Display helpers for media metadata. Unknown values remain explicitly unknown. */
+
+export function formatMediaDuration(seconds: number | null): string {
+  if (
+    seconds === null ||
+    !Number.isFinite(seconds) ||
+    seconds < 0
+  ) {
+    return 'Unknown'
+  }
+
+  const total = Math.floor(seconds)
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const remainingSeconds = total % 60
+
+  const pad = (value: number): string =>
+    String(value).padStart(2, '0')
+
+  if (hours > 0) {
+    return `${hours}:${pad(minutes)}:${pad(remainingSeconds)}`
+  }
+
+  return `${minutes}:${pad(remainingSeconds)}`
+}
+
+export function formatMediaResolution(
+  kind: 'video' | 'audio' | 'unknown',
+  width: number | null,
+  height: number | null
+): string | null {
+  if (kind !== 'video') return null
+
+  if (
+    width === null ||
+    height === null ||
+    !Number.isInteger(width) ||
+    !Number.isInteger(height) ||
+    width < 1 ||
+    height < 1
+  ) {
+    return 'Unknown'
+  }
+
+  return `${width} Ã— ${height}`
+}
+
+========================================
+FILE: .\src\renderer\src\lib\tabPresentation.ts
+========================================
+/**
+ * Pure helpers for the tab strip. Nothing here touches React, the DOM or Electron, so every
+ * rule can be unit-tested directly. The main process still owns all tab state: these helpers
+ * only decide how mirrored state is presented and where keyboard focus should go.
+ */
+import type { TabState } from '@shared/browser'
+
+// ------------------------------------------------------------------ what a tab shows
+
+export type TabIndicator = 'crashed' | 'loading' | 'idle'
+
+export interface TabDescription {
+  /** Which icon the tab shows. A crash takes priority over loading. */
+  indicator: TabIndicator
+  /** Hover text: the title, then the address on a second line when there is one. */
+  tooltip: string
+  /** Accessible name: the title plus any state. */
+  label: string
+}
+
+const TOOLTIP_URL_MAX = 200
+
+export function describeTab(tab: Pick<TabState, 'title' | 'url' | 'loading' | 'crashed'>): TabDescription {
+  const title = tab.title.trim() === '' ? 'New Tab' : tab.title.trim()
+  const indicator: TabIndicator = tab.crashed ? 'crashed' : tab.loading ? 'loading' : 'idle'
+
+  const url = tab.url.trim()
+  const shownUrl = url.length > TOOLTIP_URL_MAX ? `${url.slice(0, TOOLTIP_URL_MAX)}...` : url
+  const tooltip = shownUrl === '' ? title : `${title}\n${shownUrl}`
+
+  const label =
+    indicator === 'crashed' ? `${title} (page crashed)` : indicator === 'loading' ? `${title} (loading)` : title
+  return { indicator, tooltip, label }
+}
+
+// ------------------------------------------------------------------ keyboard model
+
+/** The one tab that is a Tab-key stop: the active tab, or the first tab if none is active. */
+export function rovingTabId(ids: readonly string[], activeTabId: string | null): string | null {
+  if (ids.length === 0) return null
+  if (activeTabId !== null && ids.includes(activeTabId)) return activeTabId
+  return ids[0]
+}
+
+/**
+ * Which tab an arrow, Home or End key moves to. Never wraps around. Returns null when the key
+ * is not a navigation key, there are no tabs, or the focus is already where the key would lead.
+ */
+export function tabIdForKey(ids: readonly string[], currentId: string | null, key: string): string | null {
+  if (ids.length === 0) return null
+  const last = ids.length - 1
+  const index = currentId === null ? -1 : ids.indexOf(currentId)
+
+  let target: number
+  switch (key) {
+    case 'Home':
+      target = 0
+      break
+    case 'End':
+      target = last
+      break
+    case 'ArrowRight':
+      target = index === -1 ? 0 : Math.min(index + 1, last)
+      break
+    case 'ArrowLeft':
+      target = index === -1 ? last : Math.max(index - 1, 0)
+      break
+    default:
+      return null
+  }
+  return target === index ? null : ids[target]
+}
+
+// ------------------------------------------------------------------ focus after closing
+
+/** A close requested from the keyboard that is still waiting for the main process's answer. */
+export interface PendingFocus {
+  closedTabId: string
+  requestedAt: number
+}
+
+export interface FocusDecision {
+  /** Move keyboard focus to this tab now, or null to do nothing yet. */
+  focusTabId: string | null
+  /** The pending request is finished (or too old) and should be forgotten. */
+  clear: boolean
+}
+
+/** A close request that never produces a state change is dropped after this long. */
+export const PENDING_FOCUS_TTL_MS = 2000
+
+/**
+ * After Delete closes a tab, keyboard focus must land on the tab that is active in the NEXT
+ * snapshot from the main process. That is also correct when the closed tab was the last one and
+ * the main process created a fresh replacement, because the answer is whatever is active then.
+ */
+export function resolvePendingFocus(
+  pending: PendingFocus | null,
+  tabIds: readonly string[],
+  activeTabId: string | null,
+  now: number
+): FocusDecision {
+  if (pending === null) return { focusTabId: null, clear: false }
+  if (now - pending.requestedAt > PENDING_FOCUS_TTL_MS) return { focusTabId: null, clear: true }
+  if (tabIds.includes(pending.closedTabId)) return { focusTabId: null, clear: false }
+  if (activeTabId !== null && tabIds.includes(activeTabId)) return { focusTabId: activeTabId, clear: true }
+  return { focusTabId: null, clear: false }
+}
+
+// ------------------------------------------------------------------ scrolling
+
+/**
+ * The scrollLeft that makes a tab fully visible, or null when it already is. A tab wider than
+ * the visible strip is aligned to the left edge.
+ */
+export function scrollOffsetToReveal(
+  itemLeft: number,
+  itemWidth: number,
+  scrollLeft: number,
+  viewWidth: number
+): number | null {
+  const itemRight = itemLeft + itemWidth
+  if (itemWidth >= viewWidth) return itemLeft === scrollLeft ? null : itemLeft
+  if (itemLeft < scrollLeft) return itemLeft
+  if (itemRight > scrollLeft + viewWidth) return itemRight - viewWidth
+  return null
+}
+
+export interface WheelLike {
+  deltaX: number
+  deltaY: number
+  /** 0 = pixels, 1 = lines, 2 = pages (the browser's WheelEvent.deltaMode). */
+  deltaMode: number
+}
+
+const PIXELS_PER_LINE = 16
+
+/**
+ * How far the strip should scroll for a wheel or trackpad gesture made over it, in pixels.
+ * Zero when the strip does not overflow, so a wheel over a short strip does nothing at all.
+ * Vertical wheels scroll the strip sideways; whichever axis moved more wins.
+ */
+export function wheelScrollAmount(event: WheelLike, scrollWidth: number, clientWidth: number): number {
+  if (!(scrollWidth > clientWidth)) return 0
+  const dominant = Math.abs(event.deltaY) >= Math.abs(event.deltaX) ? event.deltaY : event.deltaX
+  if (!Number.isFinite(dominant) || dominant === 0) return 0
+  if (event.deltaMode === 1) return dominant * PIXELS_PER_LINE
+  if (event.deltaMode === 2) return dominant * clientWidth
+  return dominant
+}
+
+========================================
+FILE: .\src\renderer\src\lib\validation.ts
+========================================
+/** Input validation for the Settings page. Pure functions with no imports so they can be unit-tested directly. */
+
+export type ValidationResult<T> = { ok: true; value: T } | { ok: false; reason: string }
+
+export const CONCURRENCY_MIN = 1
+export const CONCURRENCY_MAX = 6
+
+/** Forces a concurrent-download count into the supported range. */
+export function clampConcurrency(value: number): number {
+  if (!Number.isFinite(value)) return CONCURRENCY_MIN
+  return Math.min(CONCURRENCY_MAX, Math.max(CONCURRENCY_MIN, Math.round(value)))
+}
+
+/**
+ * Checks a home page address typed in Settings. This is a convenience check for the form;
+ * the main process enforces the real navigation policy (http and https only) in Phase 3.
+ */
+export function parseHomePage(input: string): ValidationResult<string> {
+  const text = input.trim()
+  if (text === '') return { ok: false, reason: 'Enter a web address.' }
+
+  let url: URL
+  try {
+    url = new URL(text)
+  } catch {
+    return { ok: false, reason: 'Enter a full address, for example https://example.com' }
+  }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+    return { ok: false, reason: 'Only http and https addresses are allowed.' }
+  }
+  if (url.username !== '' || url.password !== '') {
+    return { ok: false, reason: 'Addresses with a user name or password are not allowed.' }
+  }
+  if (url.hostname === '') return { ok: false, reason: 'The address has no host name.' }
+  return { ok: true, value: url.href }
+}
+
+========================================
+FILE: .\src\renderer\src\main.tsx
+========================================
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import './styles/index.css'
+import App from './App'
+
+const container = document.getElementById('root')
+if (!container) throw new Error('Root element #root not found')
+
+createRoot(container).render(
+  <StrictMode>
+    <App />
+  </StrictMode>
+)
+
+========================================
+FILE: .\src\renderer\src\pages\AboutPage.tsx
+========================================
+import { useEffect, useState, type ReactNode } from 'react'
+import type { AppInfo } from '@shared/types'
+import { ShieldIcon } from '../components/ui/Icons'
+import { Badge, Card, PageHeader, PhaseBadge } from '../components/ui/primitives'
+import { useUiStore } from '../stores/uiStore'
+
+const BUILT_WITH = ['Electron', 'React', 'TypeScript', 'Tailwind CSS', 'Zustand', 'Vite'] as const
+
+const STATUS: ReadonlyArray<{ name: string; phase: number | null }> = [
+  { name: 'Application shell', phase: null },
+  { name: 'Integrated browser', phase: 3 },
+  { name: 'Media detection', phase: 4 },
+  { name: 'Download engine', phase: 5 },
+  { name: 'Saved settings and history', phase: 6 }
+]
+
+const COMPONENTS: ReadonlyArray<{ name: string; purpose: string; phase: number }> = [
+  { name: 'yt-dlp', purpose: 'Finds media on supported websites', phase: 5 },
+  { name: 'FFmpeg', purpose: 'Joins separate video and audio into one file', phase: 5 }
+]
+
+function Row({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-6 px-5 py-3">
+      <p className="text-sm text-velo-muted">{label}</p>
+      <div className="min-w-0 text-right text-sm text-velo-text select-text">{children}</div>
+    </div>
+  )
+}
+
+/**
+ * About page. Runtime details come from the existing getAppInfo bridge.
+ * Licence and copyright text is omitted until the project's licence is established.
+ */
+export function AboutPage() {
+  const setView = useUiStore((state) => state.setView)
+  const [info, setInfo] = useState<AppInfo | null>(null)
+  const [failed, setFailed] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    window.velo
+      .getAppInfo()
+      .then((value) => {
+        if (!cancelled) setInfo(value)
+      })
+      .catch(() => {
+        if (!cancelled) setFailed(true)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const pending = failed ? 'Unavailable' : 'Loading...'
+
+  return (
+    <div>
+      <PageHeader title="About VELO" subtitle="Version, runtime and project status." />
+
+      <div className="mx-auto max-w-3xl space-y-6 px-8 py-6">
+        <Card className="flex items-center gap-5 p-6">
+          <svg width="64" height="64" viewBox="0 0 20 20" aria-hidden="true" className="shrink-0">
+            <rect width="20" height="20" rx="6" fill="var(--color-velo-accent)" />
+            <path d="M8 6.2v7.6a.6.6 0 0 0 .92.5l6-3.8a.6.6 0 0 0 0-1l-6-3.8A.6.6 0 0 0 8 6.2z" fill="#0a0a0f" />
+          </svg>
+          <div className="min-w-0">
+            <div className="flex items-center gap-3">
+              <h2 className="text-2xl font-semibold tracking-[0.2em] text-velo-text">VELO</h2>
+              {info !== null ? <Badge tone="accent">Version {info.version}</Badge> : null}
+            </div>
+            <p className="mt-1.5 text-sm text-velo-muted">
+              Desktop video browser and download manager under development.
+            </p>
+          </div>
+        </Card>
+
+        <section>
+          <div className="mb-2.5 flex items-center justify-between">
+            <h2 className="text-[11px] font-medium tracking-wider text-velo-muted uppercase">Runtime</h2>
+            <button
+              type="button"
+              onClick={() => setView('diagnostics')}
+              className="app-no-drag text-xs text-velo-accent-hover transition-colors hover:text-velo-text"
+            >
+              Open diagnostics
+            </button>
+          </div>
+          <Card className="divide-y divide-velo-border">
+            <Row label="Version">{info !== null ? info.version : pending}</Row>
+            <Row label="Electron">{info !== null ? info.electron : pending}</Row>
+            <Row label="Chromium">{info !== null ? info.chromium : pending}</Row>
+            <Row label="Node.js">{info !== null ? info.node : pending}</Row>
+            <Row label="V8">{info !== null ? info.v8 : pending}</Row>
+            <Row label="Platform">{info !== null ? `${info.platform} ${info.arch}` : pending}</Row>
+            <Row label="Build">{info !== null ? (info.isPackaged ? 'Packaged' : 'Development') : pending}</Row>
+          </Card>
+        </section>
+
+        <section>
+          <h2 className="mb-2.5 text-[11px] font-medium tracking-wider text-velo-muted uppercase">Project status</h2>
+          <Card className="divide-y divide-velo-border">
+            {STATUS.map((entry) => (
+              <div key={entry.name} className="flex items-center justify-between gap-6 px-5 py-3">
+                <p className="text-sm text-velo-text">{entry.name}</p>
+                {entry.phase === null ? <Badge tone="success">Implemented</Badge> : <PhaseBadge phase={entry.phase} />}
+              </div>
+            ))}
+          </Card>
+        </section>
+
+        <section>
+          <h2 className="mb-2.5 text-[11px] font-medium tracking-wider text-velo-muted uppercase">
+            Planned components (not bundled yet)
+          </h2>
+          <Card className="divide-y divide-velo-border">
+            {COMPONENTS.map((component) => (
+              <div key={component.name} className="flex items-center justify-between gap-6 px-5 py-3">
+                <div className="min-w-0">
+                  <p className="text-sm text-velo-text">{component.name}</p>
+                  <p className="text-xs text-velo-muted">{component.purpose}</p>
+                </div>
+                <PhaseBadge phase={component.phase} />
+              </div>
+            ))}
+          </Card>
+        </section>
+
+        <section>
+          <h2 className="mb-2.5 text-[11px] font-medium tracking-wider text-velo-muted uppercase">Built with</h2>
+          <div className="flex flex-wrap gap-2">
+            {BUILT_WITH.map((name) => (
+              <span key={name} className="rounded-lg border border-velo-border bg-velo-card px-3 py-1.5 text-xs text-velo-text">
+                {name}
+              </span>
+            ))}
+          </div>
+        </section>
+
+        <Card className="flex items-start gap-3 p-5">
+          <ShieldIcon size={18} className="mt-0.5 shrink-0 text-velo-muted" />
+          <div>
+            <h2 className="text-sm font-semibold text-velo-text">Responsible use</h2>
+            <p className="mt-1.5 text-xs leading-relaxed text-velo-muted">
+              VELO is intended for publicly accessible media. Future download features are designed not to bypass DRM,
+              paywalls or login restrictions. You are responsible for making sure you have the right to download what you save.
+            </p>
+          </div>
+        </Card>
+      </div>
+    </div>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\pages\DownloadsPage.tsx
+========================================
+import { useMemo } from 'react'
+import { countDownloadsByFilter, filterDownloads, type DownloadAction, type DownloadFilter } from '@shared/downloads'
+import { DownloadRow } from '../components/DownloadRow'
+import { DownloadIcon, SearchIcon } from '../components/ui/Icons'
+import { Card, EmptyState, PageHeader, PhaseBadge } from '../components/ui/primitives'
+import { useDownloadsStore } from '../stores/downloadsStore'
+import { useUiStore } from '../stores/uiStore'
+
+const FILTERS: ReadonlyArray<{ id: DownloadFilter; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'active', label: 'Active' },
+  { id: 'queued', label: 'Queued' },
+  { id: 'paused', label: 'Paused' },
+  { id: 'completed', label: 'Completed' },
+  { id: 'failed', label: 'Failed / Cancelled' }
+]
+
+const SUMMARY: ReadonlyArray<{ id: DownloadFilter; label: string }> = [
+  { id: 'active', label: 'Active' },
+  { id: 'queued', label: 'Queued' },
+  { id: 'completed', label: 'Completed' },
+  { id: 'failed', label: 'Failed or cancelled' }
+]
+
+/**
+ * Downloads page. Everything shown comes from the downloads store, which the Phase 5
+ * download engine will fill. Until then the store is empty and the page says so.
+ */
+export function DownloadsPage() {
+  const items = useDownloadsStore((state) => state.items)
+  const filter = useDownloadsStore((state) => state.filter)
+  const query = useDownloadsStore((state) => state.query)
+  const setFilter = useDownloadsStore((state) => state.setFilter)
+  const setQuery = useDownloadsStore((state) => state.setQuery)
+  const showNotice = useUiStore((state) => state.showNotice)
+
+  const counts = useMemo(() => countDownloadsByFilter(items), [items])
+  const visible = useMemo(() => filterDownloads(items, filter, query), [items, filter, query])
+
+  const handleAction = (_action: DownloadAction, _id: string): void => {
+    showNotice('Download controls are connected in Phase 5.')
+  }
+
+  const clearFilters = (): void => {
+    setFilter('all')
+    setQuery('')
+  }
+
+  const renderList = () => {
+    if (items.length === 0) {
+      return (
+        <Card>
+          <EmptyState
+            icon={<DownloadIcon size={22} />}
+            title="No downloads yet"
+            body="Downloads you start will be listed here with their real progress, speed and file size. The download engine is added in Phase 5, so nothing has been downloaded yet."
+          >
+            <PhaseBadge phase={5} />
+          </EmptyState>
+        </Card>
+      )
+    }
+
+    if (visible.length === 0) {
+      return (
+        <Card>
+          <EmptyState
+            icon={<SearchIcon size={22} />}
+            title="No matching downloads"
+            body="No download matches the current search and filter."
+          >
+            <button
+              type="button"
+              onClick={clearFilters}
+              className="app-no-drag h-9 rounded-lg border border-velo-border bg-velo-surface px-4 text-sm text-velo-text transition-colors hover:border-velo-accent"
+            >
+              Clear search and filter
+            </button>
+          </EmptyState>
+        </Card>
+      )
+    }
+
+    return (
+      <ul className="space-y-3">
+        {visible.map((item) => (
+          <li key={item.id}>
+            <DownloadRow item={item} onAction={handleAction} />
+          </li>
+        ))}
+      </ul>
+    )
+  }
+
+  return (
+    <div>
+      <PageHeader title="Downloads" subtitle="Queue, history and progress for every download." />
+
+      <div className="mx-auto max-w-4xl space-y-5 px-8 py-6">
+        <div className="grid grid-cols-4 gap-3">
+          {SUMMARY.map((tile) => (
+            <Card key={tile.id} className="px-4 py-3.5">
+              <p className="text-xs text-velo-muted">{tile.label}</p>
+              <p className="mt-1 text-2xl font-semibold text-velo-text tabular-nums">{counts[tile.id]}</p>
+            </Card>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <label className="flex h-9 min-w-[220px] flex-1 items-center gap-2.5 rounded-lg border border-velo-border bg-velo-card px-3 text-velo-muted transition-colors focus-within:border-velo-accent focus-within:text-velo-text">
+            <SearchIcon size={16} className="shrink-0" />
+            <input
+              type="text"
+              value={query}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="Search downloads"
+              onChange={(event) => setQuery(event.target.value)}
+              className="min-w-0 flex-1 bg-transparent text-sm text-velo-text outline-none select-text placeholder:text-velo-muted"
+            />
+          </label>
+
+          <div role="group" aria-label="Filter downloads" className="flex flex-wrap gap-1.5">
+            {FILTERS.map((entry) => {
+              const active = filter === entry.id
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => setFilter(entry.id)}
+                  className={`app-no-drag inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs transition-colors ${
+                    active
+                      ? 'border-velo-accent/50 bg-velo-accent/10 text-velo-text'
+                      : 'border-velo-border text-velo-muted hover:text-velo-text'
+                  }`}
+                >
+                  {entry.label}
+                  <span className="text-velo-muted tabular-nums">{counts[entry.id]}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+
+        {renderList()}
+      </div>
+    </div>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\pages\SettingsPage.tsx
+========================================
+import { useEffect, useState, type ReactNode } from 'react'
+import { AlertIcon } from '../components/ui/Icons'
+import { Card, PageHeader, PhaseBadge, Switch, fieldClass } from '../components/ui/primitives'
+import { CONCURRENCY_MAX, CONCURRENCY_MIN, clampConcurrency, parseHomePage } from '../lib/validation'
+import { useSettingsStore, type DefaultFormat, type DefaultQuality } from '../stores/settingsStore'
+import { useUiStore } from '../stores/uiStore'
+
+const QUALITY_OPTIONS: ReadonlyArray<{ value: DefaultQuality; label: string }> = [
+  { value: 'best', label: 'Best available' },
+  { value: '2160p', label: '2160p (4K)' },
+  { value: '1440p', label: '1440p (2K)' },
+  { value: '1080p', label: '1080p (Full HD)' },
+  { value: '720p', label: '720p (HD)' },
+  { value: '480p', label: '480p (SD)' },
+  { value: '360p', label: '360p' }
+]
+
+const FORMAT_OPTIONS: ReadonlyArray<{ value: DefaultFormat; label: string }> = [
+  { value: 'mp4', label: 'MP4 (most compatible)' },
+  { value: 'webm', label: 'WebM' },
+  { value: 'mkv', label: 'MKV' }
+]
+
+const stepButtonClass =
+  'app-no-drag flex h-9 w-9 items-center justify-center rounded-lg border border-velo-border bg-velo-card text-velo-text transition-colors enabled:hover:border-velo-accent disabled:cursor-not-allowed disabled:opacity-40'
+
+function Section({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section>
+      <h2 className="mb-2.5 text-[11px] font-medium tracking-wider text-velo-muted uppercase">{title}</h2>
+      <Card className="divide-y divide-velo-border">{children}</Card>
+    </section>
+  )
+}
+
+interface SettingRowProps {
+  title: string
+  description: string
+  children: ReactNode
+}
+
+function SettingRow({ title, description, children }: SettingRowProps) {
+  return (
+    <div className="flex items-center justify-between gap-6 px-5 py-4">
+      <div className="min-w-0">
+        <p className="text-sm font-medium text-velo-text">{title}</p>
+        <p className="mt-0.5 text-xs leading-relaxed text-velo-muted">{description}</p>
+      </div>
+      <div className="flex shrink-0 flex-col items-end gap-1.5">{children}</div>
+    </div>
+  )
+}
+
+/**
+ * Settings page. Values live in the existing in-memory settings store: they reset when VELO
+ * restarts (saving is Phase 6) and each takes effect once the feature it controls exists.
+ */
+export function SettingsPage() {
+  const homePage = useSettingsStore((state) => state.homePage)
+  const defaultQuality = useSettingsStore((state) => state.defaultQuality)
+  const defaultFormat = useSettingsStore((state) => state.defaultFormat)
+  const maxConcurrent = useSettingsStore((state) => state.maxConcurrentDownloads)
+  const createSubfolders = useSettingsStore((state) => state.createSubfolders)
+  const clipboardDetection = useSettingsStore((state) => state.clipboardDetection)
+  const notifications = useSettingsStore((state) => state.notifications)
+  const update = useSettingsStore((state) => state.update)
+  const reset = useSettingsStore((state) => state.reset)
+  const showNotice = useUiStore((state) => state.showNotice)
+
+  const [draft, setDraft] = useState(homePage)
+  const [homeError, setHomeError] = useState<string | null>(null)
+
+  // Keep the field in sync when the stored value changes (for example after a reset).
+  useEffect(() => {
+    setDraft(homePage)
+    setHomeError(null)
+  }, [homePage])
+
+  const commitHomePage = (): void => {
+    const result = parseHomePage(draft)
+    if (!result.ok) {
+      setHomeError(result.reason)
+      return
+    }
+    setHomeError(null)
+    setDraft(result.value)
+    if (result.value !== homePage) update('homePage', result.value)
+  }
+
+  const handleReset = (): void => {
+    reset()
+    setDraft(useSettingsStore.getState().homePage)
+    setHomeError(null)
+    showNotice('Settings reset to defaults.')
+  }
+
+  return (
+    <div>
+      <PageHeader
+        title="Settings"
+        subtitle="Download defaults and preferences."
+        actions={
+          <button
+            type="button"
+            onClick={handleReset}
+            className="app-no-drag h-9 rounded-lg border border-velo-border bg-velo-card px-4 text-sm text-velo-text transition-colors hover:border-velo-accent"
+          >
+            Reset to defaults
+          </button>
+        }
+      />
+
+      <div className="mx-auto max-w-3xl space-y-6 px-8 py-6">
+        <div className="flex items-start gap-3 rounded-xl border border-velo-warning/30 bg-velo-warning/10 px-4 py-3 text-xs leading-relaxed text-velo-text">
+          <AlertIcon size={16} className="mt-0.5 shrink-0 text-velo-warning" />
+          <p>
+            Settings are held in memory only and reset when VELO restarts. Each one takes effect once the feature it
+            controls is built: the browser in Phase 3, downloads in Phase 5, and saved settings in Phase 6.
+          </p>
+        </div>
+
+        <Section title="Browser">
+          <SettingRow title="Home page" description="The default address for the browser's future Home action.">
+            <input
+              type="text"
+              value={draft}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label="Home page address"
+              aria-invalid={homeError !== null}
+              onChange={(event) => setDraft(event.target.value)}
+              onBlur={commitHomePage}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') commitHomePage()
+                if (event.key === 'Escape') {
+                  setDraft(homePage)
+                  setHomeError(null)
+                  event.currentTarget.blur()
+                }
+              }}
+              className={`${fieldClass} w-72 ${homeError !== null ? 'ring-1 ring-velo-danger' : ''}`}
+            />
+            {homeError !== null ? <p className="max-w-72 text-right text-[11px] text-velo-danger">Not applied: {homeError}</p> : null}
+          </SettingRow>
+        </Section>
+
+        <Section title="Downloads">
+          <SettingRow
+            title="Download folder"
+            description="Where finished files are saved. Choosing a folder needs saved settings."
+          >
+            <PhaseBadge phase={6} />
+          </SettingRow>
+
+          <SettingRow title="Default quality" description="The quality VELO suggests first when several are available.">
+            <select
+              value={defaultQuality}
+              aria-label="Default quality"
+              onChange={(event) => {
+                const match = QUALITY_OPTIONS.find((option) => option.value === event.target.value)
+                if (match) update('defaultQuality', match.value)
+              }}
+              className={`${fieldClass} w-56`}
+            >
+              {QUALITY_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </SettingRow>
+
+          <SettingRow title="Default format" description="The file format preferred when a choice exists.">
+            <select
+              value={defaultFormat}
+              aria-label="Default format"
+              onChange={(event) => {
+                const match = FORMAT_OPTIONS.find((option) => option.value === event.target.value)
+                if (match) update('defaultFormat', match.value)
+              }}
+              className={`${fieldClass} w-56`}
+            >
+              {FORMAT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </SettingRow>
+
+          <SettingRow
+            title="Simultaneous downloads"
+            description={`How many downloads run at the same time (${CONCURRENCY_MIN} to ${CONCURRENCY_MAX}).`}
+          >
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                aria-label="Decrease simultaneous downloads"
+                disabled={maxConcurrent <= CONCURRENCY_MIN}
+                onClick={() => update('maxConcurrentDownloads', clampConcurrency(maxConcurrent - 1))}
+                className={stepButtonClass}
+              >
+                -
+              </button>
+
+              <span aria-live="polite" className="w-8 text-center text-sm text-velo-text tabular-nums">
+                {maxConcurrent}
+              </span>
+
+              <button
+                type="button"
+                aria-label="Increase simultaneous downloads"
+                disabled={maxConcurrent >= CONCURRENCY_MAX}
+                onClick={() => update('maxConcurrentDownloads', clampConcurrency(maxConcurrent + 1))}
+                className={stepButtonClass}
+              >
+                +
+              </button>
+            </div>
+          </SettingRow>
+
+          <SettingRow title="Organise into subfolders" description="Save each download in a folder named after its website.">
+            <Switch
+              checked={createSubfolders}
+              label="Organise downloads into subfolders"
+              onChange={(next) => update('createSubfolders', next)}
+            />
+          </SettingRow>
+        </Section>
+
+        <Section title="Behaviour">
+          <SettingRow
+            title="Clipboard link detection"
+            description="Offer to open a web address when you copy one. This preference takes effect in a future phase."
+          >
+            <Switch
+              checked={clipboardDetection}
+              label="Detect links copied to the clipboard"
+              onChange={(next) => update('clipboardDetection', next)}
+            />
+          </SettingRow>
+
+          <SettingRow title="Notifications" description="Configure future download notifications.">
+            <Switch
+              checked={notifications}
+              label="Show download notifications"
+              onChange={(next) => update('notifications', next)}
+            />
+          </SettingRow>
+        </Section>
+      </div>
+    </div>
+  )
+}
+
+========================================
+FILE: .\src\renderer\src\stores\downloadsStore.ts
+========================================
+import { create } from 'zustand'
+import type { DownloadFilter, DownloadItemView } from '@shared/downloads'
+
+interface DownloadsState {
+  /** Populated by the main-process download engine in Phase 5. Nothing in the UI creates items. */
+  items: DownloadItemView[]
+  filter: DownloadFilter
+  query: string
+  setFilter: (filter: DownloadFilter) => void
+  setQuery: (query: string) => void
+}
+
+export const useDownloadsStore = create<DownloadsState>()((set) => ({
+  items: [],
+  filter: 'all',
+  query: '',
+  setFilter: (filter) => set({ filter }),
+  setQuery: (query) => set({ query })
+}))
+
+========================================
+FILE: .\src\renderer\src\stores\mediaStore.ts
+========================================
+import { create } from 'zustand'
+import type { MediaDetectionSnapshot } from '@shared/media'
+
+interface MediaStoreState {
+  /** Latest sanitized media snapshot, indexed by main-process tab id. */
+  snapshotsByTabId: Record<string, MediaDetectionSnapshot>
+
+  /** Apply a snapshot only when its document generation/revision is newer. */
+  applySnapshot: (snapshot: MediaDetectionSnapshot) => void
+
+  /** Remove snapshots for tabs that are no longer present in browser state. */
+  retainTabs: (tabIds: readonly string[]) => void
+}
+
+/**
+ * Renderer-side mirror only.
+ *
+ * The main process remains the source of truth. A newer document generation
+ * always wins, and within one generation a higher revision always wins.
+ */
+export const useMediaStore = create<MediaStoreState>()((set) => ({
+  snapshotsByTabId: {},
+
+  applySnapshot: (snapshot) =>
+    set((state) => {
+      const current = state.snapshotsByTabId[snapshot.tabId]
+
+      if (current) {
+        if (snapshot.generation < current.generation) return state
+
+        if (
+          snapshot.generation === current.generation &&
+          snapshot.revision <= current.revision
+        ) {
+          return state
+        }
+      }
+
+      return {
+        snapshotsByTabId: {
+          ...state.snapshotsByTabId,
+          [snapshot.tabId]: snapshot
+        }
+      }
+    }),
+
+  retainTabs: (tabIds) =>
+    set((state) => {
+      const retained = new Set(tabIds)
+      const currentIds = Object.keys(state.snapshotsByTabId)
+
+      const kept = currentIds.filter((tabId) => retained.has(tabId))
+
+      if (kept.length === currentIds.length) return state
+
+      const snapshotsByTabId: Record<string, MediaDetectionSnapshot> = {}
+
+      for (const tabId of kept) {
+        snapshotsByTabId[tabId] = state.snapshotsByTabId[tabId]
+      }
+
+      return { snapshotsByTabId }
+    })
+}))
+
+========================================
+FILE: .\src\renderer\src\stores\settingsStore.ts
+========================================
+import { create } from 'zustand'
+
+/**
+ * IN-MEMORY ONLY until Phase 6: values reset when VELO restarts.
+ * Phase 6 loads and saves them through the main process.
+ */
+export type DefaultQuality = 'best' | '2160p' | '1440p' | '1080p' | '720p' | '480p' | '360p'
+export type DefaultFormat = 'mp4' | 'webm' | 'mkv'
+
+export interface SettingsValues {
+  homePage: string
+  defaultQuality: DefaultQuality
+  defaultFormat: DefaultFormat
+  maxConcurrentDownloads: number
+  createSubfolders: boolean
+  clipboardDetection: boolean
+  notifications: boolean
+}
+
+export const DEFAULT_SETTINGS: SettingsValues = {
+  homePage: 'https://duckduckgo.com/',
+  defaultQuality: 'best',
+  defaultFormat: 'mp4',
+  maxConcurrentDownloads: 3,
+  createSubfolders: false,
+  clipboardDetection: false,
+  notifications: true
+}
+
+interface SettingsState extends SettingsValues {
+  update: <K extends keyof SettingsValues>(key: K, value: SettingsValues[K]) => void
+  reset: () => void
+}
+
+export const useSettingsStore = create<SettingsState>()((set) => ({
+  ...DEFAULT_SETTINGS,
+  update: (key, value) => set((state) => ({ ...state, [key]: value })),
+  reset: () => set({ ...DEFAULT_SETTINGS })
+}))
+
+========================================
+FILE: .\src\renderer\src\stores\tabsStore.ts
+========================================
+import { create } from 'zustand'
+import type { BrowserState, TabState } from '@shared/browser'
+
+/**
+ * A MIRROR of the browser state owned by the main process (TabManager).
+ * It has no actions that create, close or switch tabs: those are commands sent to the main
+ * process (window.velo.browser.*), whose answer comes back as a new state snapshot.
+ * Tab ids are the UUIDs generated by the main process; nothing is ever invented here.
+ */
+export type BrowserStatus = 'connecting' | 'ready' | 'unavailable'
+
+interface TabsState {
+  /** connecting: waiting for the first snapshot. unavailable: the browser engine cannot be reached. */
+  status: BrowserStatus
+  tabs: TabState[]
+  activeTabId: string | null
+  fullscreen: boolean
+  /** Replaces everything with a complete snapshot from the main process. */
+  applyState: (state: BrowserState) => void
+  markUnavailable: () => void
+}
+
+export function findActiveTab(tabs: readonly TabState[], activeTabId: string | null): TabState | null {
+  if (activeTabId === null) return null
+  return tabs.find((tab) => tab.id === activeTabId) ?? null
+}
+
+export const useTabsStore = create<TabsState>()((set) => ({
+  status: 'connecting',
+  tabs: [],
+  activeTabId: null,
+  fullscreen: false,
+
+  applyState: (state) =>
+    set({ status: 'ready', tabs: state.tabs, activeTabId: state.activeTabId, fullscreen: state.fullscreen }),
+
+  markUnavailable: () => set({ status: 'unavailable' })
+}))
+
+========================================
+FILE: .\src\renderer\src\stores\uiStore.ts
+========================================
+import { create } from 'zustand'
+
+export type AppView = 'browser' | 'downloads' | 'settings' | 'about' | 'diagnostics'
+
+interface Notice {
+  id: number
+  text: string
+  createdAt: number
+}
+
+interface UiState {
+  view: AppView
+  detectionOpen: boolean
+  notice: Notice | null
+  addressFocusRequest: number
+  setView: (view: AppView) => void
+  requestAddressFocus: () => void
+  toggleDetection: () => void
+  openDetection: () => void
+  closeDetection: () => void
+  showNotice: (text: string) => void
+  clearNotice: (id: number) => void
+}
+
+let noticeCounter = 0
+
+/** Application-level UI state: which page is shown, drawer visibility, transient notices. */
+export const useUiStore = create<UiState>()((set) => ({
+  view: 'browser',
+  detectionOpen: false,
+  notice: null,
+  addressFocusRequest: 0,
+  setView: (view) => set({ view }),
+  requestAddressFocus: () =>
+    set((state) => ({ addressFocusRequest: state.addressFocusRequest + 1 })),
+  toggleDetection: () => set((state) => ({ view: 'browser', detectionOpen: !state.detectionOpen })),
+  openDetection: () => set({ view: 'browser', detectionOpen: true }),
+  closeDetection: () => set({ detectionOpen: false }),
+  showNotice: (text) => {
+    noticeCounter += 1
+    set({ notice: { id: noticeCounter, text, createdAt: Date.now() } })
+  },
+  clearNotice: (id) => set((state) => (state.notice?.id === id ? { notice: null } : state))
+}))
+
+========================================
+FILE: .\src\shared\browser.ts
+========================================
+import type { MediaDetectionSnapshot } from './media'
+/**
+ * Browser model shared by the trusted UI and the main-process TabManager.
+ * The main process owns all tab state; the UI only displays it and sends commands.
+ */
+export const MAX_TABS = 30
+
+export interface TabState {
+  id: string
+  /** Page title, the site name while loading, or "New Tab" before the first navigation. */
+  title: string
+  /** Current address. Empty for a new tab that is still showing the VELO start page. */
+  url: string
+  /** Validated website favicon URL, or null when unavailable. */
+  faviconUrl: string | null
+  /** False while the tab shows the VELO start page (no website view exists yet). */
+  hasPage: boolean
+  loading: boolean
+  canGoBack: boolean
+  canGoForward: boolean
+  /** The page's renderer process crashed; reload to recover. */
+  crashed: boolean
+}
+
+export interface BrowserState {
+  tabs: TabState[]
+  activeTabId: string
+  /** A page is showing HTML5 fullscreen video. */
+  fullscreen: boolean
+}
+
+/** Things the main process asks the trusted UI to do (for example when a website page has keyboard focus). */
+export type UiCommand = 'focus-address' | 'open-downloads'
+
+export type BrowserEvent =
+  | { type: 'state'; state: BrowserState }
+  | { type: 'media-state'; snapshot: MediaDetectionSnapshot }
+  | { type: 'notice'; text: string }
+  | { type: 'command'; command: UiCommand }
+
+/** Browser API exposed to the trusted UI as window.velo.browser. */
+export interface BrowserApi {
+  getState(): Promise<BrowserState>
+  getMediaSnapshot(tabId: string): Promise<MediaDetectionSnapshot | null>
+  newTab(input?: string): void
+  closeTab(tabId: string): void
+  activateTab(tabId: string): void
+  /** Navigates the active tab. The main process decides whether the text is an address, a search or blocked. */
+  navigate(input: string): void
+  goBack(): void
+  goForward(): void
+  reload(): void
+  stop(): void
+  /** Subscribes to browser events. Returns an unsubscribe function. */
+  onEvent(listener: (event: BrowserEvent) => void): () => void
+}
+
+========================================
+FILE: .\src\shared\downloads.ts
+========================================
+/**
+ * Download model shared by the UI and (from Phase 5) the download engine.
+ * The UI never creates download items itself; the main process owns them.
+ */
+export type DownloadStatus =
+  | 'queued'
+  | 'downloading'
+  | 'paused'
+  | 'merging'
+  | 'completed'
+  | 'failed'
+  | 'cancelled'
+
+/** 'failed' also covers cancelled items. */
+export type DownloadFilter = 'all' | 'active' | 'queued' | 'paused' | 'completed' | 'failed'
+
+export type DownloadAction =
+  | 'pause'
+  | 'resume'
+  | 'cancel'
+  | 'retry'
+  | 'remove'
+  | 'open-file'
+  | 'open-folder'
+
+export interface DownloadItemView {
+  id: string
+  fileName: string
+  /** Absolute path of the file on disk; null until known. */
+  filePath: string | null
+  thumbnailUrl: string | null
+  /** For example "1080p". Null when unknown - never invented. */
+  resolution: string | null
+  container: string | null
+  totalBytes: number | null
+  receivedBytes: number
+  speedBytesPerSec: number | null
+  etaSeconds: number | null
+  status: DownloadStatus
+  errorMessage: string | null
+  /** Which controls are valid for this job (capability matrix). */
+  canPause: boolean
+  canResume: boolean
+  createdAt: number
+}
+
+export function matchesFilter(status: DownloadStatus, filter: DownloadFilter): boolean {
+  switch (filter) {
+    case 'all':
+      return true
+    case 'active':
+      return status === 'downloading' || status === 'merging'
+    case 'queued':
+      return status === 'queued'
+    case 'paused':
+      return status === 'paused'
+    case 'completed':
+      return status === 'completed'
+    case 'failed':
+      return status === 'failed' || status === 'cancelled'
+  }
+}
+
+/** Case-insensitive search over what a person can see (name, resolution, container), newest first. */
+export function filterDownloads(
+  items: readonly DownloadItemView[],
+  filter: DownloadFilter,
+  query: string
+): DownloadItemView[] {
+  const needle = query.trim().toLowerCase()
+  return items
+    .filter((item) => matchesFilter(item.status, filter))
+    .filter((item) => {
+      if (needle === '') return true
+      return [item.fileName, item.resolution ?? '', item.container ?? ''].some((field) =>
+        field.toLowerCase().includes(needle)
+      )
+    })
+    .sort((a, b) => b.createdAt - a.createdAt)
+}
+
+/** How many items each filter chip would show. */
+export function countDownloadsByFilter(items: readonly DownloadItemView[]): Record<DownloadFilter, number> {
+  const counts: Record<DownloadFilter, number> = {
+    all: items.length,
+    active: 0,
+    queued: 0,
+    paused: 0,
+    completed: 0,
+    failed: 0
+  }
+  for (const item of items) {
+    if (matchesFilter(item.status, 'active')) counts.active += 1
+    if (matchesFilter(item.status, 'queued')) counts.queued += 1
+    if (matchesFilter(item.status, 'paused')) counts.paused += 1
+    if (matchesFilter(item.status, 'completed')) counts.completed += 1
+    if (matchesFilter(item.status, 'failed')) counts.failed += 1
+  }
+  return counts
+}
+
+
+========================================
+FILE: .\src\shared\ipc-channels.ts
+========================================
+/** Single source of truth for IPC channel names. Only these channels exist. */
+export const IpcChannels = {
+  appGetInfo: 'app:get-info',
+  securityGetReport: 'security:get-report',
+  layoutSetPageBounds: 'layout:set-page-bounds',
+  layoutGetPageBounds: 'layout:get-page-bounds',
+  browserGetState: 'browser:get-state',
+  mediaGetSnapshot: 'media:get-snapshot',
+  browserNewTab: 'browser:new-tab',
+  browserCloseTab: 'browser:close-tab',
+  browserActivateTab: 'browser:activate-tab',
+  browserNavigate: 'browser:navigate',
+  browserGoBack: 'browser:go-back',
+  browserGoForward: 'browser:go-forward',
+  browserReload: 'browser:reload',
+  browserStop: 'browser:stop',
+  browserEvent: 'browser:event'
+} as const
+
+export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels]
+
+========================================
+FILE: .\src\shared\media.ts
+========================================
+/**
+ * Public media-detection contracts.
+ * Raw media URLs must remain in the main process.
+ */
+
+export type MediaKind = 'video' | 'audio' | 'unknown'
+
+export type MediaDetectionSource =
+  | 'html5'
+  | 'network'
+  | 'hls'
+  | 'dash'
+  | 'site-extractor'
+
+export type MediaProtection =
+  | 'unknown'
+  | 'drm-protected'
+
+export interface MediaCandidateSummary {
+  id: string
+  tabId: string
+  kind: MediaKind
+  source: MediaDetectionSource
+  title: string | null
+  mimeType: string | null
+  container: string | null
+  width: number | null
+  height: number | null
+  durationSeconds: number | null
+  sizeBytes: number | null
+  protection: MediaProtection
+  detectedAt: number
+}
+
+export interface EmbeddedStreamingActivitySummary {
+  provider: 'youtube'
+  kind: 'embedded-streaming'
+}
+
+export interface MediaDetectionSnapshot {
+  /** Sanitized activity summaries. Contains no URLs or frame identifiers. */
+  streamingActivities?: EmbeddedStreamingActivitySummary[]
+  tabId: string
+  generation: number
+  revision: number
+  candidates: MediaCandidateSummary[]
+}
+
+========================================
+FILE: .\src\shared\schemas.ts
+========================================
+import { z } from 'zod'
+
+const coordinate = z.number().int().min(0).max(32768)
+
+/** Validates untrusted layout payloads arriving over IPC. */
+export const pageBoundsSchema = z.strictObject({
+  x: coordinate,
+  y: coordinate,
+  width: coordinate,
+  height: coordinate
+})
+
+/** Tab ids are generated by the main process; anything else is rejected. */
+export const tabIdSchema = z.string().regex(/^[A-Za-z0-9-]{1,64}$/)
+
+/** Text typed in the address bar. The main process decides what it means. */
+export const addressInputSchema = z.string().max(2048)
+
+export const newTabInputSchema = z.string().max(2048).optional()
+
+========================================
+FILE: .\src\shared\types.ts
+========================================
+import type { BrowserApi } from './browser'
+
+export interface AppInfo {
+  name: string
+  version: string
+  electron: string
+  chromium: string
+  node: string
+  v8: string
+  platform: string
+  arch: string
+  isPackaged: boolean
+}
+
+/** Rectangle (in DIPs, relative to the window content area) where website views are drawn. */
+export interface PageBounds {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** The web preferences the main process actually applied to the trusted UI view. */
+export interface SecurityReport {
+  contextIsolation: boolean
+  nodeIntegration: boolean
+  sandbox: boolean
+  webSecurity: boolean
+}
+
+/** The only API the UI can reach. Exposed as window.velo by the preload script. */
+export interface VeloApi {
+  getAppInfo(): Promise<AppInfo>
+  getSecurityReport(): Promise<SecurityReport>
+  setPageBounds(bounds: PageBounds): void
+  getPageBounds(): Promise<PageBounds>
+  browser: BrowserApi
+}
+
+========================================
+FILE: .\tsconfig.node.json
+========================================
+{
+  "compilerOptions": {
+    "allowImportingTsExtensions": true,
+    "composite": true,
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "types": ["node"],
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "paths": {
+      "@shared/*": ["./src/shared/*"]
+    }
+  },
+  "include": [
+    "electron.vite.config.ts",
+    "src/main/**/*",
+    "src/preload/**/*",
+    "src/shared/**/*"
+  ]
+}
+
+========================================
+FILE: .\tsconfig.web.json
+========================================
+{
+  "compilerOptions": {
+    "composite": true,
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "jsx": "react-jsx",
+    "strict": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "noFallthroughCasesInSwitch": true,
+    "isolatedModules": true,
+    "verbatimModuleSyntax": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "paths": {
+      "@renderer/*": ["./src/renderer/src/*"],
+      "@shared/*": ["./src/shared/*"]
+    }
+  },
+  "include": [
+    "src/renderer/src/**/*",
+    "src/shared/**/*"
+  ]
+}
