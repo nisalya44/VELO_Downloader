@@ -7,6 +7,7 @@ import type { InterceptedDownload } from './browserSession'
 import { PopupThrottle, isAllowedFrameNavigation, nextActiveAfterClose } from './browserRules'
 import { getRendererCrashTransition } from './rendererCrash'
 import { selectFaviconUrl } from './favicon'
+import { getGoogleAuthenticationUrl, isGoogleAccountsHost } from './googleAuth'
 import { resolveAddressInput } from './UrlPolicy'
 
 /** What the TabManager needs from the application window. AppWindow implements this. */
@@ -16,6 +17,7 @@ export interface BrowserHost {
   getContentSize(): { width: number; height: number }
   setFullScreen(flag: boolean): void
   sendToUi(event: BrowserEvent): void
+  openGoogleAuthentication(url: string): Promise<boolean>
   focusUi(): void
   onContentResized(listener: () => void): void
 }
@@ -37,6 +39,9 @@ interface TabRecord {
   faviconUrl: string | null
   loading: boolean
   crashed: boolean
+  /** Prevents repeated external authentication dialogs for one tab. */
+  externalAuthPending: boolean
+  externalAuthThrottle: PopupThrottle
   popupThrottle: PopupThrottle
 }
 
@@ -146,6 +151,17 @@ export class TabManager {
       this.notice(resolved.reason)
       return
     }
+    if (isGoogleAccountsHost(resolved.url)) {
+      const authUrl = getGoogleAuthenticationUrl(resolved.url)
+
+      if (authUrl === null) {
+        this.notice('Blocked an unsafe Google sign-in address.')
+        return
+      }
+
+      this.requestGoogleAuthentication(record, authUrl)
+      return
+    }
     const view = this.ensureView(record)
     record.crashed = false
     record.title = ''
@@ -156,6 +172,49 @@ export class TabManager {
     })
     this.applyLayout()
     this.scheduleEmit()
+  }
+
+  /**
+   * Hands Google authentication to the user's default browser.
+   * The embedded website view never receives the authentication page.
+   */
+  private requestGoogleAuthentication(record: TabRecord, rawUrl: string): boolean {
+    const authUrl = getGoogleAuthenticationUrl(rawUrl)
+
+    if (authUrl === null) return false
+    if (record.externalAuthPending) return true
+
+    if (!record.externalAuthThrottle.allow(Date.now())) {
+      this.notice('A page tried to open Google sign-in too frequently. The extra request was blocked.')
+      return true
+    }
+
+    record.externalAuthPending = true
+
+    const isLive = (): boolean =>
+      !this.disposed && this.tabs.get(record.id) === record
+
+    void this.host.openGoogleAuthentication(authUrl)
+      .then((opened) => {
+        record.externalAuthPending = false
+
+        if (!isLive()) return
+
+        this.notice(
+          opened
+            ? "Google sign-in opened in your default browser. VELO's embedded browser session remains separate."
+            : 'Google sign-in was not opened. VELO remains signed out.'
+        )
+      })
+      .catch(() => {
+        record.externalAuthPending = false
+
+        if (isLive()) {
+          this.notice('VELO could not open Google sign-in in your default browser.')
+        }
+      })
+
+    return true
   }
 
   goBack(): void {
@@ -212,6 +271,8 @@ export class TabManager {
       faviconUrl: null,
       loading: false,
       crashed: false,
+      externalAuthPending: false,
+      externalAuthThrottle: new PopupThrottle(),
       popupThrottle: new PopupThrottle()
     }
   }
@@ -329,6 +390,22 @@ export class TabManager {
     // Websites may only open http and https pages (see browserRules). This covers links,
     // scripts, server redirects and every sub-frame.
     const veto = (details: { url: string; isMainFrame: boolean; preventDefault: () => void }): void => {
+      if (isGoogleAccountsHost(details.url)) {
+        details.preventDefault()
+
+        const authUrl = getGoogleAuthenticationUrl(details.url)
+
+        if (authUrl === null) {
+          this.notice('Blocked an unsafe Google sign-in address.')
+        } else if (details.isMainFrame) {
+          this.requestGoogleAuthentication(record, authUrl)
+        } else {
+          this.notice('Google sign-in cannot be embedded inside a web page.')
+        }
+
+        return
+      }
+
       if (isAllowedFrameNavigation(details.url, details.isMainFrame)) return
       details.preventDefault()
       this.notice('Blocked a navigation to an address VELO does not open.')
@@ -339,6 +416,18 @@ export class TabManager {
 
     // Pop-ups become tabs, but only a few at a time per page.
     contents.setWindowOpenHandler((details) => {
+      if (isGoogleAccountsHost(details.url)) {
+        const authUrl = getGoogleAuthenticationUrl(details.url)
+
+        if (authUrl === null) {
+          this.notice('Blocked an unsafe Google sign-in address.')
+        } else {
+          this.requestGoogleAuthentication(record, authUrl)
+        }
+
+        return { action: 'deny' }
+      }
+
       if (isAllowedFrameNavigation(details.url, true)) {
         if (record.popupThrottle.allow(Date.now())) {
           this.newTab(details.url, { activate: details.disposition !== 'background-tab' })

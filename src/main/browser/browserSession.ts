@@ -1,5 +1,4 @@
 import { session, type Session } from 'electron'
-import { cleanUserAgent } from './browserRules'
 
 /** Websites live in their own persistent session, separate from VELO's own UI session. */
 export const BROWSER_PARTITION = 'persist:velo-browser'
@@ -61,8 +60,8 @@ export function createBrowserSession(hooks: BrowserSessionHooks): Session {
 
   ses.setDevicePermissionHandler(() => false)
 
-  // Many sites misbehave when they see "Electron" in the user agent.
-  ses.setUserAgent(cleanUserAgent(ses.getUserAgent()))
+  // Keep Electron's actual default User-Agent; do not disguise the embedded browser.
+
 
   // Page-initiated downloads are never saved by Electron's default dialog.
   ses.on('will-download', (event, item, webContents) => {

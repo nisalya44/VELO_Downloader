@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 // @ts-ignore -- Node's built-in TypeScript loader needs the explicit .ts extension
-import { PopupThrottle, cleanUserAgent, isAllowedFrameNavigation, nextActiveAfterClose } from './browserRules.ts'
+import { PopupThrottle, isAllowedFrameNavigation, nextActiveAfterClose } from './browserRules.ts'
 
 test('main frames: only plain http and https', () => {
   assert.equal(isAllowedFrameNavigation('https://example.com/a?b=1', true), true)
@@ -50,14 +50,4 @@ test('PopupThrottle allows a few popups then blocks until the window passes', ()
   assert.equal(throttle.allow(300), false)
   assert.equal(throttle.allow(999), false)
   assert.equal(throttle.allow(1000), true)
-})
-
-test('cleanUserAgent removes Electron and app tokens only', () => {
-  const raw =
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) velo/0.1.0 Chrome/156.0.0.0 Electron/45.6.0 Safari/537.36'
-  assert.equal(
-    cleanUserAgent(raw),
-    'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36'
-  )
-  assert.equal(cleanUserAgent('Mozilla/5.0 Chrome/156.0.0.0'), 'Mozilla/5.0 Chrome/156.0.0.0')
 })

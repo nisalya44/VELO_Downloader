@@ -52,8 +52,3 @@ export class PopupThrottle {
     return true
   }
 }
-
-/** Removes the Electron and app-name tokens so websites see an ordinary Chromium browser. */
-export function cleanUserAgent(userAgent: string): string {
-  return userAgent.replace(/\s(?:Electron|velo)\/\S+/gi, '').trim()
-}
