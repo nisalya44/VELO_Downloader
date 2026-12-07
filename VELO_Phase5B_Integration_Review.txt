@@ -1,0 +1,1480 @@
+
+========================================
+FILE: src\main\downloads\DownloadManager.ts
+========================================
+import { DownloadQueue } from './DownloadQueue.ts'
+import {
+  normalizeInterruptedDownloads,
+  toDownloadItemView,
+  type DownloadRecord
+} from './DownloadTypes.ts'
+import type { DownloadItemView } from '@shared/downloads'
+import type { DownloadRepository } from './DownloadRepository.ts'
+
+export interface DownloadProgressUpdate {
+  receivedBytes: number
+  totalBytes?: number | null
+  etag?: string | null
+  lastModified?: string | null
+  acceptRanges?: boolean | null
+  speedBytesPerSec?: number | null
+  etaSeconds?: number | null
+}
+
+export interface DownloadExecutionResult {
+  /** Absolute destination path after the worker has safely finalized the file. */
+  filePath: string
+  receivedBytes?: number
+  totalBytes?: number | null
+  etag?: string | null
+  lastModified?: string | null
+  acceptRanges?: boolean | null
+}
+
+export interface DownloadExecutionContext {
+  signal: AbortSignal
+  /** Persist a checkpoint and publish a renderer-safe snapshot. */
+  reportProgress(update: DownloadProgressUpdate): Promise<void>
+}
+
+/**
+ * The transport adapter is deliberately injected. Phase 5B's HTTP worker will
+ * implement this contract; DownloadManager itself never opens network sockets.
+ */
+export type DownloadExecutor = (
+  record: Readonly<DownloadRecord>,
+  context: DownloadExecutionContext
+) => Promise<DownloadExecutionResult>
+
+export interface DownloadManagerOptions {
+  queue?: DownloadQueue
+  now?: () => number
+}
+
+export type DownloadManagerListener = (items: DownloadItemView[]) => void
+export type DownloadStopReason = 'pause' | 'cancel' | 'shutdown'
+
+export type DownloadManagerErrorCode =
+  | 'NOT_INITIALIZED'
+  | 'SHUTTING_DOWN'
+  | 'NOT_FOUND'
+  | 'DUPLICATE_ID'
+  | 'INVALID_RECORD'
+  | 'INVALID_TRANSITION'
+  | 'ACTIVE_DOWNLOAD'
+
+export class DownloadManagerError extends Error {
+  readonly code: DownloadManagerErrorCode
+
+  constructor(message: string, code: DownloadManagerErrorCode) {
+    super(message)
+    this.name = 'DownloadManagerError'
+    this.code = code
+  }
+}
+
+/**
+ * Main-process owner of download records and lifecycle transitions.
+ *
+ * DownloadQueue only schedules IDs. DownloadManager owns records, repository
+ * writes, status changes, worker cancellation, and renderer-safe projections.
+ * It intentionally does not close the repository; the application shutdown
+ * coordinator must await manager.shutdown() before repository.close().
+ */
+export class DownloadManager {
+  private readonly queue: DownloadQueue
+  private readonly now: () => number
+  private readonly records = new Map<string, DownloadRecord>()
+  private readonly listeners = new Set<DownloadManagerListener>()
+  private readonly controllers = new Map<string, AbortController>()
+  private readonly workerPromises = new Map<string, Promise<void>>()
+  private readonly stopReasons = new Map<string, DownloadStopReason>()
+  private readonly metrics = new Map<
+    string,
+    { speedBytesPerSec: number | null; etaSeconds: number | null }
+  >()
+  private readonly writeChains = new Map<string, Promise<void>>()
+
+  private initialized = false
+  private initializing: Promise<void> | null = null
+  private accepting = true
+  private shuttingDown = false
+  private shutdownPromise: Promise<void> | null = null
+  private pumping = false
+  private readonly repository: DownloadRepository
+  private readonly executor: DownloadExecutor
+
+  constructor(
+    repository: DownloadRepository,
+    executor: DownloadExecutor,
+    options: DownloadManagerOptions = {}
+  ) {
+    this.repository = repository
+    this.executor = executor
+    this.queue = options.queue ?? new DownloadQueue()
+    this.now = options.now ?? Date.now
+  }
+
+  /** Load persisted records, normalize interrupted transfers, then schedule queued work. */
+  initialize(): Promise<void> {
+    if (this.initialized) return Promise.resolve()
+    if (this.initializing) return this.initializing
+
+    this.initializing = this.initializeInternal().finally(() => {
+      this.initializing = null
+    })
+    return this.initializing
+  }
+
+  private async initializeInternal(): Promise<void> {
+    try {
+      const stored = await this.repository.list()
+      const recovered = normalizeInterruptedDownloads(stored, this.now())
+
+      for (let index = 0; index < recovered.length; index += 1) {
+        const record = recovered[index]
+        if (!record) continue
+        if (this.records.has(record.id)) {
+          throw new DownloadManagerError(
+            `Persistent download repository contains duplicate ID \"${record.id}\".`,
+            'INVALID_RECORD'
+          )
+        }
+        this.assertRecord(record)
+        this.records.set(record.id, { ...record })
+        const original = stored[index]
+        if (original && (original.status !== record.status || original.updatedAt !== record.updatedAt)) {
+          await this.persist(record)
+        }
+      }
+
+      for (const record of this.records.values()) {
+        if (record.status === 'queued') this.queue.enqueue(record.id)
+      }
+
+      this.initialized = true
+      this.emit()
+      this.pump()
+    } catch (error) {
+      // Permit a clean retry after a transient repository or validation failure.
+      this.records.clear()
+      for (const id of this.queue.snapshot().pendingIds) this.queue.removePending(id)
+      throw error
+    }
+  }
+
+  /** Add a new queued record. Source URLs remain main-process-only. */
+  async add(record: DownloadRecord): Promise<DownloadItemView> {
+    this.assertReadyForMutation()
+    this.assertRecord(record)
+    if (record.status !== 'queued') {
+      throw new DownloadManagerError('New downloads must enter the queue with status "queued".', 'INVALID_RECORD')
+    }
+    if (this.records.has(record.id)) {
+      throw new DownloadManagerError(`Download "${record.id}" already exists.`, 'DUPLICATE_ID')
+    }
+
+    const queued: DownloadRecord = {
+      ...record,
+      status: 'queued',
+      errorMessage: null,
+      completedAt: null,
+      updatedAt: this.now()
+    }
+    await this.persist(queued)
+    this.records.set(queued.id, queued)
+    this.queue.enqueue(queued.id)
+    this.emit()
+    this.pump()
+    return this.toView(this.requireRecord(queued.id))
+  }
+
+  list(): DownloadItemView[] {
+    this.assertInitialized()
+    return [...this.records.values()]
+      .map((record) => this.toView(record))
+      .sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  get(id: string): DownloadItemView | null {
+    this.assertInitialized()
+    const record = this.records.get(id)
+    return record ? this.toView(record) : null
+  }
+
+  subscribe(listener: DownloadManagerListener): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  setMaxConcurrent(maxConcurrent: number): void {
+    this.assertInitialized()
+    this.queue.setMaxConcurrent(maxConcurrent)
+    this.pump()
+  }
+
+  async pause(id: string): Promise<void> {
+    this.assertReadyForMutation()
+    const record = this.requireRecord(id)
+
+    if (record.status === 'queued') {
+      this.queue.removePending(id)
+      await this.updateRecord({ ...record, status: 'paused', updatedAt: this.now(), errorMessage: null })
+      return
+    }
+    if (record.status !== 'downloading') {
+      throw new DownloadManagerError(`Cannot pause a download in status "${record.status}".`, 'INVALID_TRANSITION')
+    }
+
+    await this.stopActive(id, 'pause')
+  }
+
+  async resume(id: string): Promise<void> {
+    this.assertReadyForMutation()
+    const record = this.requireRecord(id)
+    if (record.status === 'queued') return
+    if (record.status !== 'paused') {
+      throw new DownloadManagerError(`Cannot resume a download in status "${record.status}".`, 'INVALID_TRANSITION')
+    }
+
+    const queued: DownloadRecord = {
+      ...record,
+      status: 'queued',
+      errorMessage: null,
+      updatedAt: this.now()
+    }
+    await this.updateRecord(queued)
+    this.queue.enqueue(id)
+    this.emit()
+    this.pump()
+  }
+
+  async retry(id: string): Promise<void> {
+    this.assertReadyForMutation()
+    const record = this.requireRecord(id)
+    if (record.status !== 'failed' && record.status !== 'cancelled') {
+      throw new DownloadManagerError(`Cannot retry a download in status "${record.status}".`, 'INVALID_TRANSITION')
+    }
+
+    const queued: DownloadRecord = {
+      ...record,
+      status: 'queued',
+      errorMessage: null,
+      completedAt: null,
+      updatedAt: this.now()
+    }
+    await this.updateRecord(queued)
+    this.queue.enqueue(id)
+    this.emit()
+    this.pump()
+  }
+
+  async cancel(id: string): Promise<void> {
+    this.assertReadyForMutation()
+    const record = this.requireRecord(id)
+    if (record.status === 'queued') {
+      this.queue.removePending(id)
+      await this.updateRecord({ ...record, status: 'cancelled', updatedAt: this.now(), errorMessage: null })
+      return
+    }
+    if (record.status === 'downloading') {
+      await this.stopActive(id, 'cancel')
+      return
+    }
+    if (record.status === 'paused' || record.status === 'failed') {
+      await this.updateRecord({ ...record, status: 'cancelled', updatedAt: this.now(), errorMessage: null })
+      return
+    }
+    throw new DownloadManagerError(`Cannot cancel a download in status "${record.status}".`, 'INVALID_TRANSITION')
+  }
+
+  /** Remove a record. Active work is aborted and settled before its row is deleted. */
+  async remove(id: string): Promise<void> {
+    this.assertReadyForMutation()
+    const record = this.requireRecord(id)
+    if (record.status === 'downloading') await this.stopActive(id, 'cancel')
+    else if (record.status === 'queued') this.queue.removePending(id)
+
+    await this.repository.remove(id)
+    this.records.delete(id)
+    this.metrics.delete(id)
+    this.emit()
+  }
+
+  /**
+   * Stop active workers and flush their last checkpoints.
+   * Active records remain "downloading" on disk so startup recovery converts
+   * them back to "queued". The repository is closed by the app after this resolves.
+   */
+  shutdown(): Promise<void> {
+    if (this.shutdownPromise) return this.shutdownPromise
+
+    this.accepting = false
+    this.shuttingDown = true
+    for (const [id, controller] of this.controllers) {
+      this.stopReasons.set(id, 'shutdown')
+      controller.abort()
+    }
+
+    this.shutdownPromise = (async () => {
+      await Promise.all([...this.workerPromises.values()])
+      await Promise.all([...this.writeChains.values()])
+    })()
+    return this.shutdownPromise
+  }
+
+  get queueSnapshot() {
+    return this.queue.snapshot()
+  }
+
+  private pump(): void {
+    if (!this.initialized || this.shuttingDown || this.pumping) return
+    this.pumping = true
+    try {
+      while (!this.shuttingDown) {
+        const id = this.queue.claimNext()
+        if (id === null) break
+        const record = this.records.get(id)
+        if (!record || record.status !== 'queued') {
+          this.queue.release(id)
+          continue
+        }
+
+        const controller = new AbortController()
+        this.controllers.set(id, controller)
+        this.stopReasons.delete(id)
+        const downloading: DownloadRecord = {
+          ...record,
+          status: 'downloading',
+          errorMessage: null,
+          updatedAt: this.now()
+        }
+        this.records.set(id, downloading)
+        this.emit()
+        const worker = this.runWorker(id, downloading, controller)
+        this.workerPromises.set(id, worker)
+      }
+    } finally {
+      this.pumping = false
+    }
+  }
+
+  private async runWorker(
+    id: string,
+    initialRecord: DownloadRecord,
+    controller: AbortController
+  ): Promise<void> {
+    try {
+      await this.persist(initialRecord)
+      if (controller.signal.aborted) {
+        await this.applyStopResult(id)
+        return
+      }
+
+      const result = await this.executor({ ...initialRecord }, {
+        signal: controller.signal,
+        reportProgress: async (update) => this.reportProgress(id, controller, update)
+      })
+
+      const stopReason = this.stopReasons.get(id)
+      if (stopReason) {
+        await this.applyStopResult(id)
+        return
+      }
+
+      if (!result || typeof result.filePath !== 'string' || result.filePath.trim() === '') {
+        throw new Error('Download worker returned an invalid final file path.')
+      }
+
+      const current = this.requireRecord(id)
+      await this.updateRecord({
+        ...current,
+        filePath: result.filePath,
+        receivedBytes: result.receivedBytes ?? current.receivedBytes,
+        totalBytes: result.totalBytes === undefined ? current.totalBytes : result.totalBytes,
+        etag: result.etag === undefined ? current.etag : result.etag,
+        lastModified: result.lastModified === undefined ? current.lastModified : result.lastModified,
+        acceptRanges: result.acceptRanges === undefined ? current.acceptRanges : result.acceptRanges,
+        status: 'completed',
+        errorMessage: null,
+        completedAt: this.now(),
+        updatedAt: this.now()
+      })
+    } catch (error) {
+      const stopReason = this.stopReasons.get(id)
+      try {
+        if (stopReason) {
+          await this.applyStopResult(id)
+        } else {
+          const current = this.records.get(id)
+          if (current) {
+            await this.updateRecord({
+              ...current,
+              status: 'failed',
+              errorMessage: this.safeErrorMessage(error),
+              updatedAt: this.now()
+            })
+          }
+        }
+      } catch {
+        // Do not create an unhandled worker rejection if storage itself is failing.
+        // Keep the latest in-memory state; restart recovery will reconcile durable rows.
+      }
+    } finally {
+      this.controllers.delete(id)
+      this.stopReasons.delete(id)
+      this.workerPromises.delete(id)
+      this.metrics.delete(id)
+      this.queue.release(id)
+      this.emit()
+      this.pump()
+    }
+  }
+
+  private async reportProgress(
+    id: string,
+    controller: AbortController,
+    update: DownloadProgressUpdate
+  ): Promise<void> {
+    if (controller.signal.aborted || this.stopReasons.has(id)) return
+    this.assertProgress(update)
+    const current = this.records.get(id)
+    if (!current || current.status !== 'downloading') return
+
+    const next: DownloadRecord = {
+      ...current,
+      receivedBytes: update.receivedBytes,
+      totalBytes: update.totalBytes === undefined ? current.totalBytes : update.totalBytes,
+      etag: update.etag === undefined ? current.etag : update.etag,
+      lastModified: update.lastModified === undefined ? current.lastModified : update.lastModified,
+      acceptRanges: update.acceptRanges === undefined ? current.acceptRanges : update.acceptRanges,
+      updatedAt: this.now()
+    }
+    this.records.set(id, next)
+    if (update.speedBytesPerSec !== undefined || update.etaSeconds !== undefined) {
+      this.metrics.set(id, {
+        speedBytesPerSec: update.speedBytesPerSec ?? null,
+        etaSeconds: update.etaSeconds ?? null
+      })
+    }
+    await this.persist(next)
+    this.emit()
+  }
+
+  private async stopActive(id: string, reason: Exclude<DownloadStopReason, 'shutdown'>): Promise<void> {
+    const controller = this.controllers.get(id)
+    const worker = this.workerPromises.get(id)
+    if (!controller || !worker) {
+      throw new DownloadManagerError(`Download "${id}" is marked active but has no worker.`, 'ACTIVE_DOWNLOAD')
+    }
+    this.stopReasons.set(id, reason)
+    controller.abort()
+    await worker
+  }
+
+  private async applyStopResult(id: string): Promise<void> {
+    const current = this.records.get(id)
+    if (!current) return
+    const reason = this.stopReasons.get(id)
+    if (reason === 'pause') {
+      await this.updateRecord({ ...current, status: 'paused', errorMessage: null, updatedAt: this.now() })
+    } else if (reason === 'cancel') {
+      await this.updateRecord({ ...current, status: 'cancelled', errorMessage: null, updatedAt: this.now() })
+    } else if (reason === 'shutdown') {
+      await this.updateRecord({ ...current, status: 'downloading', errorMessage: null, updatedAt: this.now() })
+    }
+  }
+
+  private async updateRecord(record: DownloadRecord): Promise<void> {
+    this.records.set(record.id, record)
+    await this.persist(record)
+    this.emit()
+  }
+
+  private async persist(record: DownloadRecord): Promise<void> {
+    const previous = this.writeChains.get(record.id) ?? Promise.resolve()
+    const next = previous.catch(() => undefined).then(() => this.repository.upsert({ ...record }))
+    this.writeChains.set(record.id, next)
+    try {
+      await next
+    } finally {
+      if (this.writeChains.get(record.id) === next) this.writeChains.delete(record.id)
+    }
+  }
+
+  private toView(record: DownloadRecord): DownloadItemView {
+    const view = toDownloadItemView(record)
+    const metrics = this.metrics.get(record.id)
+    return {
+      ...view,
+      speedBytesPerSec: metrics?.speedBytesPerSec ?? null,
+      etaSeconds: metrics?.etaSeconds ?? null
+    }
+  }
+
+  private emit(): void {
+    if (this.listeners.size === 0 || !this.initialized) return
+    const snapshot = this.list()
+    for (const listener of this.listeners) {
+      try {
+        listener(snapshot.map((item) => ({ ...item })))
+      } catch {
+        // A renderer subscription must not break the main-process download engine.
+      }
+    }
+  }
+
+  private requireRecord(id: string): DownloadRecord {
+    const record = this.records.get(id)
+    if (!record) throw new DownloadManagerError(`Download "${id}" was not found.`, 'NOT_FOUND')
+    return record
+  }
+
+  private assertRecord(record: DownloadRecord): void {
+    if (!record || typeof record !== 'object') {
+      throw new DownloadManagerError('Download record must be an object.', 'INVALID_RECORD')
+    }
+    if (typeof record.id !== 'string' || record.id.trim() === '') {
+      throw new DownloadManagerError('Download ID must be a non-empty string.', 'INVALID_RECORD')
+    }
+    if (typeof record.sourceUrl !== 'string') {
+      throw new DownloadManagerError('Download source URL must be a string.', 'INVALID_RECORD')
+    }
+    let parsed: URL
+    try {
+      parsed = new URL(record.sourceUrl)
+    } catch {
+      throw new DownloadManagerError('Download source URL must be an absolute HTTP or HTTPS URL.', 'INVALID_RECORD')
+    }
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
+      throw new DownloadManagerError('Only credential-free HTTP and HTTPS download URLs are allowed.', 'INVALID_RECORD')
+    }
+    if (typeof record.fileName !== 'string' || record.fileName.trim() === '') {
+      throw new DownloadManagerError('Download file name must be non-empty.', 'INVALID_RECORD')
+    }
+    if (!Number.isFinite(record.receivedBytes) || record.receivedBytes < 0) {
+      throw new DownloadManagerError('Received byte count must be a non-negative finite number.', 'INVALID_RECORD')
+    }
+    if (record.totalBytes !== null && (!Number.isFinite(record.totalBytes) || record.totalBytes < 0)) {
+      throw new DownloadManagerError('Total byte count must be null or a non-negative finite number.', 'INVALID_RECORD')
+    }
+  }
+
+  private assertProgress(update: DownloadProgressUpdate): void {
+    if (!update || !Number.isFinite(update.receivedBytes) || update.receivedBytes < 0) {
+      throw new TypeError('Progress receivedBytes must be a non-negative finite number.')
+    }
+    if (update.totalBytes !== undefined && update.totalBytes !== null &&
+      (!Number.isFinite(update.totalBytes) || update.totalBytes < 0)) {
+      throw new TypeError('Progress totalBytes must be null or a non-negative finite number.')
+    }
+    if (update.speedBytesPerSec !== undefined && update.speedBytesPerSec !== null &&
+      (!Number.isFinite(update.speedBytesPerSec) || update.speedBytesPerSec < 0)) {
+      throw new TypeError('Progress speedBytesPerSec must be null or a non-negative finite number.')
+    }
+    if (update.etaSeconds !== undefined && update.etaSeconds !== null &&
+      (!Number.isFinite(update.etaSeconds) || update.etaSeconds < 0)) {
+      throw new TypeError('Progress etaSeconds must be null or a non-negative finite number.')
+    }
+  }
+
+  private safeErrorMessage(error: unknown): string {
+    const message = error instanceof Error ? error.message : 'Download failed.'
+    return message
+      .replace(/https?:\/\/[^\s"'<>]+/gi, '[source URL]')
+      .slice(0, 300) || 'Download failed.'
+  }
+
+  private assertInitialized(): void {
+    if (!this.initialized) {
+      throw new DownloadManagerError('DownloadManager.initialize() must complete before use.', 'NOT_INITIALIZED')
+    }
+  }
+
+  private assertReadyForMutation(): void {
+    this.assertInitialized()
+    if (!this.accepting || this.shuttingDown) {
+      throw new DownloadManagerError('DownloadManager is shutting down and cannot accept new work.', 'SHUTTING_DOWN')
+    }
+  }
+}
+
+========================================
+FILE: src\main\downloads\HttpDownloadExecutor.ts
+========================================
+import { constants as fsConstants } from 'node:fs'
+import { open, type FileHandle } from 'node:fs/promises'
+import type {
+  DownloadExecutionContext,
+  DownloadExecutionResult,
+  DownloadExecutor,
+  DownloadProgressUpdate
+} from './DownloadManager.ts'
+import type { DownloadRecord } from './DownloadTypes.ts'
+import { DownloadFileManager } from './DownloadFileManager.ts'
+
+export interface HttpDownloadExecutorOptions {
+  fileManager: DownloadFileManager
+  /** Injectable for deterministic tests. Defaults to the Node.js global fetch. */
+  fetch?: typeof fetch
+  maxRedirects?: number
+  checkpointBytes?: number
+  checkpointIntervalMs?: number
+  now?: () => number
+}
+
+interface ResumeValidator {
+  kind: 'etag' | 'last-modified'
+  value: string
+}
+
+interface ResponseMetadata {
+  totalBytes: number | null
+  etag: string | null
+  lastModified: string | null
+  acceptRanges: boolean | null
+}
+
+interface ContentRange {
+  start: number
+  end: number
+  totalBytes: number | null
+}
+
+interface SelectedResponse {
+  response: Response
+  baseBytes: number
+  metadata: ResponseMetadata
+}
+
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
+const DEFAULT_MAX_REDIRECTS = 10
+const DEFAULT_CHECKPOINT_BYTES = 256 * 1024
+const DEFAULT_CHECKPOINT_INTERVAL_MS = 500
+
+/**
+ * Creates a direct HTTP/HTTPS download executor for DownloadManager.
+ *
+ * This executor does not use browser sessions, cookies, authorization headers,
+ * yt-dlp, or protected-media extraction. It downloads only a directly
+ * accessible HTTP(S) resource supplied in the private DownloadRecord.
+ */
+export function createHttpDownloadExecutor(options: HttpDownloadExecutorOptions): DownloadExecutor {
+  const fetcher = options.fetch ?? globalThis.fetch
+  if (typeof fetcher !== 'function') throw new TypeError('A Fetch implementation is required.')
+
+  const maxRedirects = options.maxRedirects ?? DEFAULT_MAX_REDIRECTS
+  const checkpointBytes = options.checkpointBytes ?? DEFAULT_CHECKPOINT_BYTES
+  const checkpointIntervalMs = options.checkpointIntervalMs ?? DEFAULT_CHECKPOINT_INTERVAL_MS
+  const now = options.now ?? Date.now
+
+  assertPositiveInteger(maxRedirects, 'maxRedirects', true)
+  assertPositiveInteger(checkpointBytes, 'checkpointBytes')
+  assertPositiveInteger(checkpointIntervalMs, 'checkpointIntervalMs')
+
+  return async (record, context) => executeDownload(
+    record,
+    context,
+    options.fileManager,
+    fetcher,
+    { maxRedirects, checkpointBytes, checkpointIntervalMs, now }
+  )
+}
+
+async function executeDownload(
+  record: Readonly<DownloadRecord>,
+  context: DownloadExecutionContext,
+  fileManager: DownloadFileManager,
+  fetcher: typeof fetch,
+  options: Required<Pick<HttpDownloadExecutorOptions,
+    'maxRedirects' | 'checkpointBytes' | 'checkpointIntervalMs' | 'now'>>
+): Promise<DownloadExecutionResult> {
+  assertHttpUrl(record.sourceUrl)
+  context.signal.throwIfAborted()
+
+  const paths = await fileManager.prepare(record.fileName, {
+    filePath: record.filePath,
+    partialPath: record.partialPath
+  })
+
+  let partialSize = await fileManager.getPartialSize(paths.partialPath)
+  if (partialSize === null) partialSize = 0
+
+  const persistedBytesMatch = partialSize === record.receivedBytes
+  const validator = selectResumeValidator(record)
+  const canResume =
+    persistedBytesMatch &&
+    partialSize > 0 &&
+    record.totalBytes !== partialSize &&
+    record.acceptRanges === true &&
+    validator !== null
+
+  let baseBytes = canResume ? partialSize : 0
+  if (!canResume && partialSize > 0) {
+    await fileManager.truncatePartial(paths.partialPath)
+    partialSize = 0
+  }
+
+  let selected: SelectedResponse
+  try {
+    if (canResume && validator) {
+      selected = await selectResumedOrFreshResponse(
+        record,
+        validator,
+        baseBytes,
+        fetcher,
+        context.signal,
+        options.maxRedirects
+      )
+      if (selected.baseBytes === 0 && baseBytes > 0) {
+        await fileManager.truncatePartial(paths.partialPath)
+        baseBytes = 0
+      }
+    } else {
+      selected = await requestFreshResponse(record.sourceUrl, fetcher, context.signal, options.maxRedirects)
+    }
+  } catch (error) {
+    if (record.partialPath === null) {
+      await fileManager.removePartial(paths.partialPath).catch(() => undefined)
+    }
+    throw error
+  }
+
+  const { response, metadata } = selected
+  baseBytes = selected.baseBytes
+
+  const initialUpdate: DownloadProgressUpdate = {
+    receivedBytes: baseBytes,
+    totalBytes: metadata.totalBytes,
+    etag: metadata.etag,
+    lastModified: metadata.lastModified,
+    acceptRanges: metadata.acceptRanges,
+    filePath: paths.filePath,
+    partialPath: paths.partialPath
+  }
+  try {
+    await context.reportProgress(initialUpdate)
+  } catch (error) {
+    if (record.partialPath === null) {
+      await fileManager.removePartial(paths.partialPath).catch(() => undefined)
+    }
+    throw error
+  }
+
+  let handle: FileHandle | null = null
+  const activeMetadata = metadata
+  let receivedBytes = baseBytes
+  let latestSpeed: number | null = null
+  let latestEta: number | null = null
+  let bytesAtLastCheckpoint = receivedBytes
+  let timeAtLastCheckpoint = options.now()
+
+  try {
+    context.signal.throwIfAborted()
+    handle = await openPartialForAppend(paths.partialPath)
+
+    if (response.body) {
+      for await (const chunkValue of response.body as unknown as AsyncIterable<Uint8Array>) {
+        context.signal.throwIfAborted()
+        const chunk = Buffer.from(chunkValue)
+        await writeAll(handle, chunk)
+        receivedBytes += chunk.byteLength
+
+        const currentTime = options.now()
+        const elapsed = Math.max(0, currentTime - timeAtLastCheckpoint)
+        const bytesSinceCheckpoint = receivedBytes - bytesAtLastCheckpoint
+        if (bytesSinceCheckpoint >= options.checkpointBytes || elapsed >= options.checkpointIntervalMs) {
+          await handle.sync()
+          const metrics = calculateMetrics(
+            receivedBytes,
+            metadata.totalBytes,
+            bytesAtLastCheckpoint,
+            elapsed
+          )
+          latestSpeed = metrics.speedBytesPerSec
+          latestEta = metrics.etaSeconds
+          await context.reportProgress({
+            receivedBytes,
+            totalBytes: metadata.totalBytes,
+            etag: metadata.etag,
+            lastModified: metadata.lastModified,
+            acceptRanges: metadata.acceptRanges,
+            speedBytesPerSec: latestSpeed,
+            etaSeconds: latestEta
+          })
+          bytesAtLastCheckpoint = receivedBytes
+          timeAtLastCheckpoint = currentTime
+        }
+      }
+    }
+
+    context.signal.throwIfAborted()
+    await handle.sync()
+    await handle.close()
+    handle = null
+
+    if (metadata.totalBytes !== null && receivedBytes !== metadata.totalBytes) {
+      throw new Error('The server response ended before the expected number of bytes was received.')
+    }
+
+    await context.reportProgress({
+      receivedBytes,
+      totalBytes: metadata.totalBytes,
+      etag: metadata.etag,
+      lastModified: metadata.lastModified,
+      acceptRanges: metadata.acceptRanges,
+      speedBytesPerSec: latestSpeed,
+      etaSeconds: 0
+    })
+
+    const finalPath = await fileManager.finalize(paths.partialPath, paths.filePath)
+    return {
+      filePath: finalPath,
+      partialPath: null,
+      receivedBytes,
+      totalBytes: metadata.totalBytes,
+      etag: metadata.etag,
+      lastModified: metadata.lastModified,
+      acceptRanges: metadata.acceptRanges
+    }
+  } catch (error) {
+    if (handle) {
+      await handle.sync().catch(() => undefined)
+      await handle.close().catch(() => undefined)
+      handle = null
+    }
+
+    const actualSize = await fileManager.getPartialSize(paths.partialPath).catch(() => null)
+    const stopReason = context.signal.aborted ? context.signal.reason : null
+
+    if (stopReason === 'pause' || stopReason === 'shutdown') {
+      await context.flushProgress({
+        receivedBytes: actualSize ?? 0,
+        totalBytes: activeMetadata.totalBytes,
+        etag: activeMetadata.etag,
+        lastModified: activeMetadata.lastModified,
+        acceptRanges: activeMetadata.acceptRanges,
+        filePath: paths.filePath,
+        partialPath: paths.partialPath,
+        speedBytesPerSec: null,
+        etaSeconds: null
+      })
+    } else if (stopReason === 'cancel') {
+      await fileManager.removePartial(paths.partialPath)
+    } else {
+      // Preserve bytes written since the last periodic checkpoint. This makes
+      // a retry/restart reconcile against the actual file length, not a stale
+      // persisted byte count.
+      await context.flushProgress({
+        receivedBytes: actualSize ?? 0,
+        totalBytes: activeMetadata.totalBytes,
+        etag: activeMetadata.etag,
+        lastModified: activeMetadata.lastModified,
+        acceptRanges: activeMetadata.acceptRanges,
+        filePath: paths.filePath,
+        partialPath: paths.partialPath,
+        speedBytesPerSec: null,
+        etaSeconds: null
+      }).catch(() => undefined)
+    }
+    throw error
+  } finally {
+    if (handle) await handle.close().catch(() => undefined)
+    await response.body?.cancel().catch(() => undefined)
+  }
+}
+
+async function selectResumedOrFreshResponse(
+  record: Readonly<DownloadRecord>,
+  validator: ResumeValidator,
+  receivedBytes: number,
+  fetcher: typeof fetch,
+  signal: AbortSignal,
+  maxRedirects: number
+): Promise<SelectedResponse> {
+  const headers = new Headers({
+    accept: '*/*',
+    'accept-encoding': 'identity',
+    range: `bytes=${receivedBytes}-`,
+    'if-range': validator.value
+  })
+  const ranged = await fetchFollowingRedirects(record.sourceUrl, headers, fetcher, signal, maxRedirects)
+  const response = ranged.response
+
+  if (response.status === 200) {
+    // A compliant If-Range fallback returns the complete current representation.
+    // It is safe to use this body only after the caller truncates the old partial.
+    return {
+      response,
+      baseBytes: 0,
+      metadata: metadataFromFullResponse(response)
+    }
+  }
+
+  if (response.status === 206) {
+    const range = parseContentRange(response.headers.get('content-range'))
+    const identityMatches = responseValidatorMatches(response, validator)
+    const contentLength = parseByteCount(response.headers.get('content-length'))
+    const lengthMatches = contentLength === null || (range !== null && contentLength === range.end - range.start + 1)
+    const valid =
+      range !== null &&
+      range.start === receivedBytes &&
+      (range.totalBytes === null || range.end === range.totalBytes - 1) &&
+      (record.totalBytes === null || range.totalBytes === null || range.totalBytes === record.totalBytes) &&
+      identityMatches &&
+      lengthMatches &&
+      isIdentityEncoding(response)
+
+    if (valid && range) {
+      return {
+        response,
+        baseBytes: receivedBytes,
+        metadata: {
+          totalBytes: range.totalBytes,
+          etag: response.headers.get('etag'),
+          lastModified: response.headers.get('last-modified'),
+          // A valid 206 response proves byte-range support even when this header is omitted.
+          acceptRanges: true
+        }
+      }
+    }
+
+    await cancelResponse(response)
+    return requestFreshResponse(record.sourceUrl, fetcher, signal, maxRedirects)
+  }
+
+  if (response.status === 416) {
+    await cancelResponse(response)
+    return requestFreshResponse(record.sourceUrl, fetcher, signal, maxRedirects)
+  }
+
+  throw httpStatusError(response.status)
+}
+
+async function requestFreshResponse(
+  sourceUrl: string,
+  fetcher: typeof fetch,
+  signal: AbortSignal,
+  maxRedirects: number
+): Promise<SelectedResponse> {
+  const response = await fetchFollowingRedirects(
+    sourceUrl,
+    new Headers({ accept: '*/*', 'accept-encoding': 'identity' }),
+    fetcher,
+    signal,
+    maxRedirects
+  )
+
+  if (response.response.status !== 200) {
+    await cancelResponse(response.response)
+    throw httpStatusError(response.response.status)
+  }
+  if (!isIdentityEncoding(response.response)) {
+    await cancelResponse(response.response)
+    throw new Error('The server returned an unsupported content encoding for a byte-safe download.')
+  }
+
+  return {
+    response: response.response,
+    baseBytes: 0,
+    metadata: metadataFromFullResponse(response.response)
+  }
+}
+
+async function fetchFollowingRedirects(
+  sourceUrl: string,
+  headers: Headers,
+  fetcher: typeof fetch,
+  signal: AbortSignal,
+  maxRedirects: number
+): Promise<{ response: Response; finalUrl: string }> {
+  let current = new URL(sourceUrl)
+  assertHttpUrl(current.href)
+
+  for (let redirects = 0; ; redirects += 1) {
+    signal.throwIfAborted()
+    const response = await fetcher(current.href, {
+      method: 'GET',
+      headers,
+      redirect: 'manual',
+      signal
+    })
+
+    if (!REDIRECT_STATUSES.has(response.status)) {
+      return { response, finalUrl: current.href }
+    }
+
+    if (redirects >= maxRedirects) {
+      await cancelResponse(response)
+      throw new Error('The download exceeded the maximum number of HTTP redirects.')
+    }
+
+    const location = response.headers.get('location')
+    await cancelResponse(response)
+    if (!location) throw new Error('The server returned a redirect without a Location header.')
+
+    const next = new URL(location, current)
+    assertHttpUrl(next.href)
+    if (current.protocol === 'https:' && next.protocol !== 'https:') {
+      throw new Error('The download refused an HTTPS-to-HTTP redirect downgrade.')
+    }
+    current = next
+  }
+}
+
+function metadataFromFullResponse(response: Response): ResponseMetadata {
+  return {
+    totalBytes: parseByteCount(response.headers.get('content-length')),
+    etag: response.headers.get('etag'),
+    lastModified: response.headers.get('last-modified'),
+    acceptRanges: parseAcceptRanges(response.headers.get('accept-ranges'))
+  }
+}
+
+function parseAcceptRanges(value: string | null): boolean | null {
+  if (value === null) return null
+  return value.split(',').some((part) => part.trim().toLowerCase() === 'bytes')
+}
+
+function parseByteCount(value: string | null): number | null {
+  if (value === null || !/^\d+$/.test(value.trim())) return null
+  const parsed = Number(value)
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : null
+}
+
+function parseContentRange(value: string | null): ContentRange | null {
+  if (value === null) return null
+  const match = /^bytes\s+(\d+)-(\d+)\/(\d+|\*)$/i.exec(value.trim())
+  if (!match) return null
+
+  const start = Number(match[1])
+  const end = Number(match[2])
+  const totalBytes = match[3] === '*' ? null : Number(match[3])
+  if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start) return null
+  if (totalBytes !== null && (!Number.isSafeInteger(totalBytes) || totalBytes <= end)) return null
+  return { start, end, totalBytes }
+}
+
+function selectResumeValidator(record: Readonly<DownloadRecord>): ResumeValidator | null {
+  const etag = record.etag
+  if (
+    etag !== null &&
+    etag.length >= 2 &&
+    etag.startsWith('"') &&
+    etag.endsWith('"') &&
+    !/^W\//i.test(etag) &&
+    !/[\r\n]/.test(etag)
+  ) {
+    return { kind: 'etag', value: etag }
+  }
+
+  const lastModified = record.lastModified
+  if (lastModified !== null && !/[\r\n]/.test(lastModified) && Number.isFinite(Date.parse(lastModified))) {
+    return { kind: 'last-modified', value: lastModified }
+  }
+  return null
+}
+
+function responseValidatorMatches(response: Response, validator: ResumeValidator): boolean {
+  const value = validator.kind === 'etag'
+    ? response.headers.get('etag')
+    : response.headers.get('last-modified')
+  return value === validator.value
+}
+
+function isIdentityEncoding(response: Response): boolean {
+  const encoding = response.headers.get('content-encoding')
+  return encoding === null || encoding.trim().toLowerCase() === 'identity'
+}
+
+function assertHttpUrl(value: string): void {
+  let url: URL
+  try {
+    url = new URL(value)
+  } catch {
+    throw new Error('The download URL is invalid.')
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.username || url.password) {
+    throw new Error('Only credential-free HTTP and HTTPS download URLs are supported.')
+  }
+}
+
+function calculateMetrics(
+  receivedBytes: number,
+  totalBytes: number | null,
+  previousBytes: number,
+  elapsedMs: number
+): { speedBytesPerSec: number | null; etaSeconds: number | null } {
+  if (elapsedMs <= 0) return { speedBytesPerSec: null, etaSeconds: null }
+  const speedBytesPerSec = Math.max(0, ((receivedBytes - previousBytes) * 1000) / elapsedMs)
+  const etaSeconds = totalBytes === null || speedBytesPerSec <= 0
+    ? null
+    : Math.max(0, Math.ceil((totalBytes - receivedBytes) / speedBytesPerSec))
+  return { speedBytesPerSec, etaSeconds }
+}
+
+async function openPartialForAppend(partialPath: string): Promise<FileHandle> {
+  const noFollow = typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0
+  const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | noFollow
+  const handle = await open(partialPath, flags, 0o600)
+  try {
+    const info = await handle.stat()
+    if (!info.isFile()) throw new Error('The partial download path is not a regular file.')
+    return handle
+  } catch (error) {
+    await handle.close().catch(() => undefined)
+    throw error
+  }
+}
+
+async function writeAll(handle: FileHandle, buffer: Buffer): Promise<void> {
+  let offset = 0
+  while (offset < buffer.byteLength) {
+    const result = await handle.write(buffer, offset, buffer.byteLength - offset, null)
+    if (result.bytesWritten <= 0) throw new Error('The partial download file could not accept more data.')
+    offset += result.bytesWritten
+  }
+}
+
+async function cancelResponse(response: Response): Promise<void> {
+  await response.body?.cancel().catch(() => undefined)
+}
+
+function httpStatusError(status: number): Error {
+  return new Error(`The download server returned HTTP status ${status}.`)
+}
+
+function assertPositiveInteger(value: number, name: string, allowZero = false): void {
+  if (!Number.isInteger(value) || value < (allowZero ? 0 : 1)) {
+    throw new RangeError(`${name} must be a ${allowZero ? 'non-negative' : 'positive'} integer.`)
+  }
+}
+
+========================================
+FILE: src\main\downloads\DownloadFileManager.ts
+========================================
+import { constants as fsConstants } from 'node:fs'
+import {
+  copyFile,
+  lstat,
+  link,
+  mkdir,
+  open,
+  realpath,
+  unlink
+} from 'node:fs/promises'
+import * as path from 'node:path'
+
+export interface DownloadFilePaths {
+  /** Absolute final destination path. */
+  filePath: string
+  /** Absolute temporary path used until the transfer is finalized. */
+  partialPath: string
+}
+
+export interface ExistingDownloadFilePaths {
+  filePath: string | null
+  partialPath: string | null
+}
+
+export interface DownloadFileManagerOptions {
+  /** Maximum number of filename collision variants to inspect. */
+  maxNameAttempts?: number
+}
+
+/**
+ * Owns paths and filesystem transitions for VELO's direct downloads.
+ *
+ * All managed files are direct children of the configured download directory.
+ * Existing persisted paths are validated before they are touched. Partial files
+ * are never followed through symlinks, and finalization never overwrites an
+ * existing destination.
+ */
+export class DownloadFileManager {
+  private readonly configuredDirectory: string
+  private readonly maxNameAttempts: number
+  private rootPromise: Promise<string> | null = null
+
+  constructor(directory: string, options: DownloadFileManagerOptions = {}) {
+    if (typeof directory !== 'string' || directory.trim() === '') {
+      throw new TypeError('Download directory must be a non-empty path.')
+    }
+
+    this.configuredDirectory = path.resolve(directory)
+    this.maxNameAttempts = options.maxNameAttempts ?? 1000
+
+    if (!Number.isInteger(this.maxNameAttempts) || this.maxNameAttempts < 1) {
+      throw new RangeError('maxNameAttempts must be a positive integer.')
+    }
+  }
+
+  /**
+   * Allocate a fresh destination or validate paths already stored in a record.
+   * A fresh .part file is created exclusively to prevent two jobs from sharing
+   * the same path. The caller should persist the returned paths before transfer.
+   */
+  async prepare(
+    fileName: string,
+    existing: ExistingDownloadFilePaths = { filePath: null, partialPath: null }
+  ): Promise<DownloadFilePaths> {
+    const root = await this.getRoot()
+
+    if ((existing.filePath === null) !== (existing.partialPath === null)) {
+      throw new Error('Persisted download destination and partial paths must be set together.')
+    }
+
+    if (existing.filePath !== null && existing.partialPath !== null) {
+      const paths = this.validatePair(root, existing.filePath, existing.partialPath)
+      await this.assertRegularFileOrMissing(paths.partialPath)
+
+      if (await this.pathExists(paths.filePath)) {
+        throw new Error('The saved download destination already exists; refusing to overwrite it.')
+      }
+
+      try {
+        const handle = await open(paths.partialPath, 'wx', 0o600)
+        await handle.close()
+      } catch (error) {
+        if (!isNodeError(error, 'EEXIST')) throw error
+        // A valid partial file already exists and can be inspected by the worker.
+      }
+
+      return paths
+    }
+
+    const safeName = sanitizeDownloadFileName(fileName)
+    const parsed = path.parse(safeName)
+
+    for (let attempt = 0; attempt < this.maxNameAttempts; attempt += 1) {
+      const candidateName = attempt === 0
+        ? safeName
+        : `${parsed.name} (${attempt})${parsed.ext}`
+      const filePath = path.join(root, candidateName)
+      const partialPath = `${filePath}.part`
+
+      if (await this.pathExists(filePath)) continue
+
+      try {
+        const handle = await open(partialPath, 'wx', 0o600)
+        await handle.close()
+        return { filePath, partialPath }
+      } catch (error) {
+        if (isNodeError(error, 'EEXIST')) continue
+        throw error
+      }
+    }
+
+    throw new Error('Unable to allocate a unique download filename.')
+  }
+
+  /** Returns the size of a regular partial file, or null when it does not exist. */
+  async getPartialSize(partialPath: string): Promise<number | null> {
+    const root = await this.getRoot()
+    const safePath = this.validateManagedPath(root, partialPath, '.part')
+
+    try {
+      const info = await lstat(safePath)
+      if (info.isSymbolicLink() || !info.isFile()) {
+        throw new Error('The partial download path is not a regular file.')
+      }
+      return info.size
+    } catch (error) {
+      if (isNodeError(error, 'ENOENT')) return null
+      throw error
+    }
+  }
+
+  /** Truncate a partial file to zero bytes and flush the change to disk. */
+  async truncatePartial(partialPath: string): Promise<void> {
+    const root = await this.getRoot()
+    const safePath = this.validateManagedPath(root, partialPath, '.part')
+    await this.assertRegularFileOrMissing(safePath)
+
+    const handle = await open(safePath, 'r+')
+    try {
+      await handle.truncate(0)
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+  }
+
+  /**
+   * Publish a completed partial file without replacing an existing destination.
+   * The normal path is an atomic hard-link + unlink on the same filesystem.
+   * Filesystems without hard-link support use an exclusive copy as a fallback.
+   * Returns the final path, which may have a numeric suffix after a collision.
+   */
+  async finalize(partialPath: string, filePath: string): Promise<string> {
+    const root = await this.getRoot()
+    const safePartial = this.validateManagedPath(root, partialPath, '.part')
+    const safeFinal = this.validatePair(root, filePath, partialPath).filePath
+
+    const partialInfo = await lstat(safePartial)
+    if (partialInfo.isSymbolicLink() || !partialInfo.isFile()) {
+      throw new Error('Cannot finalize a partial path that is not a regular file.')
+    }
+
+    const parsed = path.parse(safeFinal)
+    for (let attempt = 0; attempt < this.maxNameAttempts; attempt += 1) {
+      const targetPath = attempt === 0
+        ? safeFinal
+        : path.join(root, `${parsed.name} (${attempt})${parsed.ext}`)
+
+      try {
+        await link(safePartial, targetPath)
+        try {
+          await unlink(safePartial)
+        } catch (error) {
+          await unlink(targetPath).catch(() => undefined)
+          throw error
+        }
+        return targetPath
+      } catch (error) {
+        if (isNodeError(error, 'EEXIST')) continue
+        if (!isLinkUnsupported(error)) throw error
+
+        try {
+          await copyFile(safePartial, targetPath, fsConstants.COPYFILE_EXCL)
+          try {
+            await unlink(safePartial)
+          } catch (unlinkError) {
+            await unlink(targetPath).catch(() => undefined)
+            throw unlinkError
+          }
+          return targetPath
+        } catch (copyError) {
+          if (isNodeError(copyError, 'EEXIST')) continue
+          throw copyError
+        }
+      }
+    }
+
+    throw new Error('Unable to finalize the download without overwriting an existing file.')
+  }
+
+  /** Delete only the managed .part file. The final destination is never removed. */
+  async removePartial(partialPath: string | null): Promise<void> {
+    if (partialPath === null) return
+
+    const root = await this.getRoot()
+    const safePath = this.validateManagedPath(root, partialPath, '.part')
+    try {
+      const info = await lstat(safePath)
+      if (info.isDirectory()) {
+        throw new Error('Refusing to remove a directory as a partial download.')
+      }
+      // unlink removes a symlink itself, never its target.
+      await unlink(safePath)
+    } catch (error) {
+      if (!isNodeError(error, 'ENOENT')) throw error
+    }
+  }
+
+  /** Canonical directory used for all managed downloads. */
+  async getDirectory(): Promise<string> {
+    return this.getRoot()
+  }
+
+  private async getRoot(): Promise<string> {
+    if (!this.rootPromise) {
+      this.rootPromise = (async () => {
+        await mkdir(this.configuredDirectory, { recursive: true })
+        return realpath(this.configuredDirectory)
+      })().catch((error) => {
+        this.rootPromise = null
+        throw error
+      })
+    }
+    return this.rootPromise
+  }
+
+  private validatePair(root: string, filePath: string, partialPath: string): DownloadFilePaths {
+    const safeFile = this.validateManagedPath(root, filePath)
+    const safePartial = this.validateManagedPath(root, partialPath, '.part')
+    if (safePartial !== `${safeFile}.part`) {
+      throw new Error('The partial download path must be the final path followed by .part.')
+    }
+    return { filePath: safeFile, partialPath: safePartial }
+  }
+
+  private validateManagedPath(root: string, candidate: string, requiredSuffix?: string): string {
+    if (typeof candidate !== 'string' || candidate.trim() === '' || !path.isAbsolute(candidate)) {
+      throw new Error('Persisted download paths must be absolute paths.')
+    }
+
+    const resolved = path.resolve(candidate)
+    const relative = path.relative(root, resolved)
+    if (
+      relative === '' ||
+      relative === '..' ||
+      relative.startsWith(`..${path.sep}`) ||
+      path.isAbsolute(relative) ||
+      path.dirname(resolved) !== root
+    ) {
+      throw new Error('Download path is outside the configured download directory.')
+    }
+
+    if (requiredSuffix && !resolved.endsWith(requiredSuffix)) {
+      throw new Error(`Managed partial paths must end with ${requiredSuffix}.`)
+    }
+
+    return resolved
+  }
+
+  private async assertRegularFileOrMissing(filePath: string): Promise<void> {
+    try {
+      const info = await lstat(filePath)
+      if (info.isSymbolicLink() || !info.isFile()) {
+        throw new Error('The partial download path is not a regular file.')
+      }
+    } catch (error) {
+      if (!isNodeError(error, 'ENOENT')) throw error
+    }
+  }
+
+  private async pathExists(filePath: string): Promise<boolean> {
+    try {
+      await lstat(filePath)
+      return true
+    } catch (error) {
+      if (isNodeError(error, 'ENOENT')) return false
+      throw error
+    }
+  }
+}
+
+/** Sanitize an untrusted media filename into a safe single Windows-compatible filename. */
+export function sanitizeDownloadFileName(input: string): string {
+  const source = typeof input === 'string' ? input : ''
+  let name = source
+    .normalize('NFKC')
+    .replace(/[\u0000-\u001f\u007f<>:"/\\|?*]/g, '_')
+    .replace(/[. ]+$/g, '')
+    .trim()
+
+  if (name === '' || name === '.' || name === '..') name = 'download'
+
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i.test(name)) {
+    name = `_${name}`
+  }
+
+  // Keep paths comfortably below legacy Windows path component limits.
+  if (name.length > 180) {
+    const parsed = path.parse(name)
+    const extension = parsed.ext.slice(0, 20)
+    name = `${parsed.name.slice(0, 180 - extension.length)}${extension}`
+  }
+
+  return name || 'download'
+}
+
+function isNodeError(error: unknown, code: string): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error && (error as NodeJS.ErrnoException).code === code
+}
+
+function isLinkUnsupported(error: unknown): boolean {
+  return ['EPERM', 'EACCES', 'ENOTSUP', 'EOPNOTSUPP', 'ENOSYS', 'EXDEV'].some((code) =>
+    isNodeError(error, code)
+  )
+}
