@@ -4,7 +4,25 @@ import { useTabsStore } from '../stores/tabsStore'
 import { useUiStore } from '../stores/uiStore'
 import { AlertIcon, CloseIcon, GlobeIcon, PlusIcon } from './ui/Icons'
 import { IconButton } from './ui/primitives'
-import { describeTab } from '../lib/tabPresentation'
+import {
+  describeTab,
+  resolvePendingFocus,
+  rovingTabId,
+  tabIdForKey,
+  type PendingFocus
+} from '../lib/tabPresentation'
+
+function focusTab(list: HTMLDivElement | null, id: string): void {
+  const elements = list?.querySelectorAll<HTMLElement>('[data-tab-id]')
+  if (!elements) return
+
+  for (const element of elements) {
+    if (element.dataset.tabId === id) {
+      element.focus()
+      return
+    }
+  }
+}
 
 /**
  * Tab strip. It only displays the tabs owned by the main process and sends commands back;
@@ -16,8 +34,11 @@ export function TabStrip() {
   const status = useTabsStore((state) => state.status)
   const setView = useUiStore((state) => state.setView)
   const listRef = useRef<HTMLDivElement>(null)
+  const pendingFocusRef = useRef<PendingFocus | null>(null)
   const atLimit = tabs.length >= MAX_TABS
   const ready = status === 'ready'
+  const tabIds = tabs.map((tab) => tab.id)
+  const tabStopId = rovingTabId(tabIds, activeTabId)
 
   useEffect(() => {
     const list = listRef.current
@@ -29,6 +50,30 @@ export function TabStrip() {
     if (left < list.scrollLeft) list.scrollLeft = left
     else if (right > list.scrollLeft + list.clientWidth) list.scrollLeft = right - list.clientWidth
   }, [activeTabId, tabs.length])
+
+  useEffect(() => {
+    const pending = pendingFocusRef.current
+    if (pending === null) return
+
+    const decision = resolvePendingFocus(pending, tabs.map((tab) => tab.id), activeTabId, Date.now())
+    if (!decision.clear && decision.focusTabId === null) return
+
+    if (decision.clear) pendingFocusRef.current = null
+    if (decision.focusTabId === null) return
+
+    const list = listRef.current
+    if (!list) return
+
+    // A deleted tab normally leaves focus on body. Do not pull focus back from another
+    // control (such as the address bar) if the user moved elsewhere before the snapshot arrived.
+    const activeElement = document.activeElement
+    const focusStillBelongsToTabStrip =
+      document.hasFocus() &&
+      (activeElement === document.body || activeElement === document.documentElement || list.contains(activeElement))
+    if (!focusStillBelongsToTabStrip) return
+
+    focusTab(list, decision.focusTabId)
+  }, [tabs, activeTabId])
 
   const select = (id: string): void => {
     window.velo.browser.activateTab(id)
@@ -54,9 +99,36 @@ export function TabStrip() {
               aria-selected={active}
               aria-label={description.label}
               title={description.tooltip}
-              tabIndex={0}
+              tabIndex={tab.id === tabStopId ? 0 : -1}
               onClick={() => select(tab.id)}
               onKeyDown={(event) => {
+                // Ignore keys bubbling from the nested close button. Its native Enter/Space
+                // activation must remain independent from tab activation.
+                if (event.target !== event.currentTarget) return
+                if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return
+
+                if (
+                  event.key === 'ArrowLeft' ||
+                  event.key === 'ArrowRight' ||
+                  event.key === 'Home' ||
+                  event.key === 'End'
+                ) {
+                  event.preventDefault()
+                  const targetId = tabIdForKey(tabIds, tab.id, event.key)
+                  if (targetId !== null) {
+                    select(targetId)
+                    focusTab(listRef.current, targetId)
+                  }
+                  return
+                }
+
+                if (event.key === 'Delete') {
+                  event.preventDefault()
+                  pendingFocusRef.current = { closedTabId: tab.id, requestedAt: Date.now() }
+                  window.velo.browser.closeTab(tab.id)
+                  return
+                }
+
                 if (event.key === 'Enter' || event.key === ' ') {
                   event.preventDefault()
                   select(tab.id)
@@ -93,6 +165,7 @@ export function TabStrip() {
                 type="button"
                 title="Close tab"
                 aria-label={`Close ${tab.title}`}
+                tabIndex={-1}
                 onClick={(event) => {
                   event.stopPropagation()
                   window.velo.browser.closeTab(tab.id)
