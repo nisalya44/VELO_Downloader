@@ -44,6 +44,7 @@ export const ReloadIcon = createIcon(
     <path d="M21 4v5h-5" />
   </>
 )
+export const StopIcon = createIcon(<rect x="6" y="6" width="12" height="12" rx="1.5" />)
 export const HomeIcon = createIcon(
   <>
     <path d="m3 11 9-8 9 8" />

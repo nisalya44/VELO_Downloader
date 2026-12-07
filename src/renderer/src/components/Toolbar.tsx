@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTabsStore } from '../stores/tabsStore'
+import { useSettingsStore } from '../stores/settingsStore'
 import { useUiStore } from '../stores/uiStore'
-import { ArrowLeftIcon, ArrowRightIcon, DownloadIcon, FilmIcon, HomeIcon, ReloadIcon, SearchIcon } from './ui/Icons'
+import { ArrowLeftIcon, ArrowRightIcon, DownloadIcon, FilmIcon, HomeIcon, ReloadIcon, SearchIcon, StopIcon } from './ui/Icons'
 import { IconButton } from './ui/primitives'
 
 /**
@@ -12,17 +13,21 @@ import { IconButton } from './ui/primitives'
 let lastHandledAddressFocusRequest = 0
 
 /**
- * Browser toolbar. Navigation remains disabled until the toolbar integration batch.
- * The address bar displays the real active-tab URL and responds to focus requests.
+ * Browser toolbar. Navigation commands are sent to the main-process browser engine.
+ * Address-bar input is forwarded to the existing main-process navigation policy.
  */
 export function Toolbar() {
   const activeTabId = useTabsStore((state) => state.activeTabId)
   const activeUrl = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.url ?? '')
+  const hasPage = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.hasPage ?? false)
+  const canGoBack = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.canGoBack ?? false)
+  const canGoForward = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.canGoForward ?? false)
+  const loading = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.loading ?? false)
+  const homePage = useSettingsStore((state) => state.homePage)
   const detectionOpen = useUiStore((state) => state.detectionOpen)
   const addressFocusRequest = useUiStore((state) => state.addressFocusRequest)
   const toggleDetection = useUiStore((state) => state.toggleDetection)
   const setView = useUiStore((state) => state.setView)
-  const showNotice = useUiStore((state) => state.showNotice)
   const [draft, setDraft] = useState(activeUrl)
   const addressInputRef = useRef<HTMLInputElement>(null)
 
@@ -40,22 +45,35 @@ export function Toolbar() {
   }, [activeTabId, activeUrl])
 
   const submit = (): void => {
-    if (draft.trim() === '') return
-    showNotice('Browsing arrives in Phase 3 - nothing was loaded.')
+    const input = draft.trim()
+    if (input === '') return
+
+    window.velo.browser.navigate(input)
+    setView('browser')
   }
 
   return (
     <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-velo-border bg-velo-bg px-3">
-      <IconButton label="Back (needs the Phase 3 browser)" disabled>
+      <IconButton label="Back" onClick={() => window.velo.browser.goBack()} disabled={!hasPage || !canGoBack}>
         <ArrowLeftIcon />
       </IconButton>
-      <IconButton label="Forward (needs the Phase 3 browser)" disabled>
+      <IconButton label="Forward" onClick={() => window.velo.browser.goForward()} disabled={!hasPage || !canGoForward}>
         <ArrowRightIcon />
       </IconButton>
-      <IconButton label="Reload (needs the Phase 3 browser)" disabled>
+      <IconButton label="Reload" onClick={() => window.velo.browser.reload()} disabled={!hasPage || loading}>
         <ReloadIcon />
       </IconButton>
-      <IconButton label="Home (needs the Phase 3 browser)" disabled>
+      <IconButton label="Stop loading" onClick={() => window.velo.browser.stop()} disabled={!hasPage || !loading}>
+        <StopIcon />
+      </IconButton>
+      <IconButton
+        label="Home"
+        onClick={() => {
+          window.velo.browser.navigate(homePage)
+          setView('browser')
+        }}
+        disabled={activeTabId === null}
+      >
         <HomeIcon />
       </IconButton>
 
