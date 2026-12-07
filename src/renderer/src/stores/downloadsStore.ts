@@ -8,6 +8,7 @@ interface DownloadsState {
   query: string
   setFilter: (filter: DownloadFilter) => void
   setQuery: (query: string) => void
+  setItems: (items: DownloadItemView[]) => void
 }
 
 export const useDownloadsStore = create<DownloadsState>()((set) => ({
@@ -15,5 +16,6 @@ export const useDownloadsStore = create<DownloadsState>()((set) => ({
   filter: 'all',
   query: '',
   setFilter: (filter) => set({ filter }),
-  setQuery: (query) => set({ query })
+  setQuery: (query) => set({ query }),
+  setItems: (items) => set({ items: items.map((item) => ({ ...item })) })
 }))

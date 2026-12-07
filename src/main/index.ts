@@ -12,15 +12,23 @@ import type { DownloadRepository } from './downloads/DownloadRepository'
 import { SafeStorageDownloadSecretVault } from './downloads/SafeStorageDownloadSecretVault'
 import { createDownloadRepository } from './downloads/createDownloadRepository'
 import { recoverInterruptedDownloads } from './downloads/DownloadRecovery'
+import { DownloadManager } from './downloads/DownloadManager.ts'
+import { DownloadFileManager } from './downloads/DownloadFileManager.ts'
+import { createHttpDownloadExecutor } from './downloads/HttpDownloadExecutor.ts'
+import { registerDownloadIpcHandlers } from './ipc/registerDownloadHandlers.ts'
 
 let appWindow: AppWindow | null = null
 let tabManager: TabManager | null = null
 let quitReady = false
 let shutdownAttemptInProgress = false
 let downloadRepository: DownloadRepository | null = null
+let downloadManager: DownloadManager | null = null
 
-/** Cleanup that must finish before VELO exits. Phase 5 adds the download-journal flush here. */
+/** Cleanup that must finish before VELO exits. Download workers flush before storage closes. */
 const shutdown = new ShutdownCoordinator()
+shutdown.registerCritical('download-engine-stop', async () => {
+  await downloadManager?.shutdown()
+})
 
 function lockDownDefaultSession(): void {
   const ses = session.defaultSession
@@ -75,6 +83,14 @@ async function bootstrap(): Promise<void> {
     )
   }
 
+  const downloadFileManager = new DownloadFileManager(join(downloadDirectory, 'files'))
+  const manager = new DownloadManager(
+    repository,
+    createHttpDownloadExecutor({ fileManager: downloadFileManager })
+  )
+  downloadManager = manager
+  await manager.initialize()
+
   appWindow = new AppWindow(() => app.quit(), () => quitReady)
 
   const browserSession = createBrowserSession({
@@ -111,6 +127,7 @@ async function bootstrap(): Promise<void> {
 
   registerIpcHandlers(appWindow)
   registerBrowserHandlers(appWindow, tabManager)
+  registerDownloadIpcHandlers(appWindow, manager, mediaDetection, downloadFileManager)
   appWindow.open()
 }
 
@@ -191,6 +208,18 @@ if (!app.requestSingleInstanceLock()) {
   })
   void app.whenReady().then(bootstrap).catch(async (error: unknown) => {
     console.error('[VELO] Application startup failed:', error)
+
+    const manager = downloadManager
+    if (manager) {
+      try {
+        await manager.shutdown()
+      } catch (stopError) {
+        // Keep the repository open; the critical shutdown path will report the failure.
+        console.error('[VELO] Failed to stop download workers after startup failure:', stopError)
+        app.quit()
+        return
+      }
+    }
 
     const repository = downloadRepository
 

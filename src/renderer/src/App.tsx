@@ -8,6 +8,7 @@ import { SideRail } from './components/SideRail'
 import { TitleBar } from './components/TitleBar'
 import { Toolbar } from './components/Toolbar'
 import { useBrowserBridge } from './hooks/useBrowserBridge'
+import { useDownloadsBridge } from './hooks/useDownloadsBridge'
 import { AboutPage } from './pages/AboutPage'
 import { DownloadsPage } from './pages/DownloadsPage'
 import { SettingsPage } from './pages/SettingsPage'
@@ -74,6 +75,7 @@ export default function App() {
   const isBrowser = view === 'browser'
 
   useBrowserBridge()
+  useDownloadsBridge()
   useShortcuts()
 
   return (

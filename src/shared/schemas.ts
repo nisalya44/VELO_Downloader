@@ -17,3 +17,14 @@ export const tabIdSchema = z.string().regex(/^[A-Za-z0-9-]{1,64}$/)
 export const addressInputSchema = z.string().max(2048)
 
 export const newTabInputSchema = z.string().max(2048).optional()
+
+/** Renderer may request a current candidate by ID; it cannot submit a source URL. */
+export const mediaDownloadInputSchema = z.strictObject({
+  tabId: tabIdSchema,
+  candidateId: z.string().min(1).max(64).regex(/^[A-Za-z0-9-]+$/)
+})
+
+export const downloadActionRequestSchema = z.strictObject({
+  action: z.enum(['pause', 'resume', 'cancel', 'retry', 'remove', 'open-file', 'open-folder']),
+  id: z.string().min(1).max(128)
+})

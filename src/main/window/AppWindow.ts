@@ -10,6 +10,7 @@ import {
 } from 'electron'
 import { join } from 'node:path'
 import type { BrowserEvent } from '@shared/browser'
+import type { DownloadItemView } from '@shared/downloads'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { SecurityReport } from '@shared/types'
 import { LayoutController } from './LayoutController'
@@ -210,6 +211,13 @@ export class AppWindow {
   sendToUi(event: BrowserEvent): void {
     const contents = this.uiView.webContents
     if (!this.disposed && !contents.isDestroyed()) contents.send(IpcChannels.browserEvent, event)
+  }
+
+  sendDownloadItems(items: DownloadItemView[]): void {
+    const contents = this.uiView.webContents
+    if (!this.disposed && !contents.isDestroyed()) {
+      contents.send(IpcChannels.downloadsChanged, items.map((item) => ({ ...item })))
+    }
   }
 
   focusUi(): void {

@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { formatBytes } from '../lib/format'
 import {
   formatMediaDuration,
@@ -89,6 +90,8 @@ function EmptyMediaState({
 export function DetectionDrawer() {
   const open = useUiStore((state) => state.detectionOpen)
   const close = useUiStore((state) => state.closeDetection)
+  const showNotice = useUiStore((state) => state.showNotice)
+  const [pendingDownloadId, setPendingDownloadId] = useState<string | null>(null)
 
   const activeTab = useTabsStore((state) =>
     state.tabs.find((tab) => tab.id === state.activeTabId) ?? null
@@ -105,6 +108,22 @@ export function DetectionDrawer() {
   const candidates = snapshot?.candidates ?? []
   const streamingActivities = snapshot?.streamingActivities ?? []
   const detectionCount = candidates.length + streamingActivities.length
+
+  const handleDownloadCandidate = async (candidateId: string): Promise<void> => {
+    if (!activeTab || pendingDownloadId !== null) return
+    setPendingDownloadId(candidateId)
+    try {
+      const item = await window.velo.downloads.addFromMedia({
+        tabId: activeTab.id,
+        candidateId
+      })
+      showNotice(`Added ${item.fileName} to the download queue.`)
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'This media file could not be queued.')
+    } finally {
+      setPendingDownloadId(null)
+    }
+  }
 
   return (
     <aside
@@ -319,9 +338,23 @@ export function DetectionDrawer() {
                       <p className="mt-2 text-[11px] leading-relaxed text-velo-danger">
                         This protected stream is not available for downloading.
                       </p>
+                    ) : (candidate.source === 'network' || (candidate.source === 'html5' && (candidate.mimeType?.startsWith('video/') || candidate.mimeType?.startsWith('audio/')))) ? (
+                      <div className="mt-3 space-y-2">
+                        <button
+                          type="button"
+                          disabled={pendingDownloadId !== null}
+                          onClick={() => void handleDownloadCandidate(candidate.id)}
+                          className="app-no-drag inline-flex h-9 items-center rounded-lg border border-velo-accent/50 bg-velo-accent/10 px-3 text-xs font-medium text-velo-text transition-colors hover:bg-velo-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {pendingDownloadId === candidate.id ? 'Adding...' : 'Download direct file'}
+                        </button>
+                        <p className="text-[11px] leading-relaxed text-velo-muted">
+                          Protection is not verified. VELO requests only this direct HTTP(S) file, without browser cookies, login access or DRM bypass.
+                        </p>
+                      </div>
                     ) : (
                       <p className="mt-2 text-[11px] leading-relaxed text-velo-muted">
-                        Protection has not been verified. Download actions are not available yet.
+                        Only direct HTTP(S) media files can be queued. Streaming manifests and browser blob URLs are not downloaded.
                       </p>
                     )}
                   </article>

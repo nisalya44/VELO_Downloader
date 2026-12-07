@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { BrowserApi, BrowserEvent } from '@shared/browser'
+import type { DownloadsApi, DownloadItemView } from '@shared/downloads'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { VeloApi } from '@shared/types'
 
@@ -24,13 +25,25 @@ const browser: BrowserApi = {
   }
 }
 
+const downloads: DownloadsApi = {
+  list: () => ipcRenderer.invoke(IpcChannels.downloadsList),
+  addFromMedia: (input) => ipcRenderer.invoke(IpcChannels.downloadsAddFromMedia, input),
+  performAction: (action, id) => ipcRenderer.invoke(IpcChannels.downloadsAction, { action, id }),
+  onItemsChanged: (listener) => {
+    const handler = (_event: IpcRendererEvent, items: DownloadItemView[]): void => listener(items)
+    ipcRenderer.on(IpcChannels.downloadsChanged, handler)
+    return () => ipcRenderer.removeListener(IpcChannels.downloadsChanged, handler)
+  }
+}
+
 // The ONLY surface the UI can reach. No raw ipcRenderer is ever exposed.
 const api: VeloApi = {
   getAppInfo: () => ipcRenderer.invoke(IpcChannels.appGetInfo),
   getSecurityReport: () => ipcRenderer.invoke(IpcChannels.securityGetReport),
   getPageBounds: () => ipcRenderer.invoke(IpcChannels.layoutGetPageBounds),
   setPageBounds: (bounds) => ipcRenderer.send(IpcChannels.layoutSetPageBounds, bounds),
-  browser
+  browser,
+  downloads
 }
 
 contextBridge.exposeInMainWorld('velo', api)

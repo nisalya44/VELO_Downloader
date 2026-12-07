@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { countDownloadsByFilter, filterDownloads, type DownloadAction, type DownloadFilter } from '@shared/downloads'
 import { DownloadRow } from '../components/DownloadRow'
 import { DownloadIcon, SearchIcon } from '../components/ui/Icons'
-import { Card, EmptyState, PageHeader, PhaseBadge } from '../components/ui/primitives'
+import { Card, EmptyState, PageHeader } from '../components/ui/primitives'
 import { useDownloadsStore } from '../stores/downloadsStore'
 import { useUiStore } from '../stores/uiStore'
 
@@ -37,8 +37,12 @@ export function DownloadsPage() {
   const counts = useMemo(() => countDownloadsByFilter(items), [items])
   const visible = useMemo(() => filterDownloads(items, filter, query), [items, filter, query])
 
-  const handleAction = (_action: DownloadAction, _id: string): void => {
-    showNotice('Download controls are connected in Phase 5.')
+  const handleAction = async (action: DownloadAction, id: string): Promise<void> => {
+    try {
+      await window.velo.downloads.performAction(action, id)
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'The download action could not be completed.')
+    }
   }
 
   const clearFilters = (): void => {
@@ -53,10 +57,8 @@ export function DownloadsPage() {
           <EmptyState
             icon={<DownloadIcon size={22} />}
             title="No downloads yet"
-            body="Downloads you start will be listed here with their real progress, speed and file size. The download engine is added in Phase 5, so nothing has been downloaded yet."
-          >
-            <PhaseBadge phase={5} />
-          </EmptyState>
+            body="Direct media files you queue will appear here with live progress, speed, file size and controls."
+          />
         </Card>
       )
     }

@@ -14,7 +14,11 @@ export const IpcChannels = {
   browserGoForward: 'browser:go-forward',
   browserReload: 'browser:reload',
   browserStop: 'browser:stop',
-  browserEvent: 'browser:event'
+  browserEvent: 'browser:event',
+  downloadsList: 'downloads:list',
+  downloadsAddFromMedia: 'downloads:add-from-media',
+  downloadsAction: 'downloads:action',
+  downloadsChanged: 'downloads:changed'
 } as const
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels]

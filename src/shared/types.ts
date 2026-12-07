@@ -1,4 +1,5 @@
 import type { BrowserApi } from './browser'
+import type { DownloadsApi } from './downloads'
 
 export interface AppInfo {
   name: string
@@ -35,4 +36,5 @@ export interface VeloApi {
   setPageBounds(bounds: PageBounds): void
   getPageBounds(): Promise<PageBounds>
   browser: BrowserApi
+  downloads: DownloadsApi
 }

@@ -98,3 +98,17 @@ export function countDownloadsByFilter(items: readonly DownloadItemView[]): Reco
   }
   return counts
 }
+
+/** Request to queue one direct media candidate already known to the main process. */
+export interface MediaDownloadRequest {
+  tabId: string
+  candidateId: string
+}
+
+/** Restricted download surface exposed to the trusted VELO renderer. */
+export interface DownloadsApi {
+  list(): Promise<DownloadItemView[]>
+  addFromMedia(input: MediaDownloadRequest): Promise<DownloadItemView>
+  performAction(action: DownloadAction, id: string): Promise<void>
+  onItemsChanged(listener: (items: DownloadItemView[]) => void): () => void
+}
