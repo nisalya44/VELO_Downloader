@@ -1,5 +1,6 @@
 import { ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import type { BrowserState } from '@shared/browser'
+import type { MediaDetectionSnapshot } from '@shared/media'
 import { IpcChannels } from '@shared/ipc-channels'
 import { addressInputSchema, newTabInputSchema, tabIdSchema } from '@shared/schemas'
 import type { TabManager } from '../browser/TabManager'
@@ -17,6 +18,21 @@ export function registerBrowserHandlers(appWindow: AppWindow, tabs: TabManager):
     if (!isTrusted(event)) throw new Error('Untrusted IPC sender')
     return tabs.getState()
   })
+
+  ipcMain.handle(
+    IpcChannels.mediaGetSnapshot,
+    (event, payload: unknown): MediaDetectionSnapshot | null => {
+      if (!isTrusted(event)) throw new Error('Untrusted IPC sender')
+
+      const parsed = tabIdSchema.safeParse(payload)
+
+      if (!parsed.success) {
+        throw new Error('Invalid media snapshot tab id')
+      }
+
+      return tabs.getMediaSnapshot(parsed.data)
+    }
+  )
 
   ipcMain.on(IpcChannels.browserNewTab, (event, payload: unknown) => {
     if (!isTrusted(event)) return

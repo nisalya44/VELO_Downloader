@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { startBrowserBridge } from '../lib/browserBridge'
+import { useMediaStore } from '../stores/mediaStore'
 import { useTabsStore } from '../stores/tabsStore'
 import { useUiStore } from '../stores/uiStore'
 
@@ -11,7 +12,7 @@ interface PendingNotice {
 const NOTICE_FULLSCREEN_MAX_AGE_MS = 10_000
 
 /**
- * Mirrors the main process's browser state into the renderer.
+ * Mirrors browser state and sanitized media snapshots from the main process.
  * Notifications are held while HTML5 fullscreen covers the VELO interface.
  */
 export function useBrowserBridge(): void {
@@ -23,6 +24,7 @@ export function useBrowserBridge(): void {
 
     if (!api) {
       useTabsStore.getState().markUnavailable()
+      useMediaStore.getState().retainTabs([])
       useUiStore.getState().showNotice('The browser engine is not available.')
       return
     }
@@ -33,6 +35,7 @@ export function useBrowserBridge(): void {
 
         if (!wasFullscreen && state.fullscreen) {
           const currentNotice = useUiStore.getState().notice
+
           if (currentNotice) {
             pendingNoticeRef.current = {
               text: currentNotice.text,
@@ -40,6 +43,11 @@ export function useBrowserBridge(): void {
             }
           }
         }
+
+        // Remove snapshots belonging to tabs that no longer exist.
+        useMediaStore.getState().retainTabs(
+          state.tabs.map((tab) => tab.id)
+        )
 
         useTabsStore.getState().applyState(state)
         fullscreenRef.current = state.fullscreen
@@ -50,11 +58,16 @@ export function useBrowserBridge(): void {
 
           if (pending) {
             const age = Date.now() - pending.receivedAt
+
             if (age >= 0 && age < NOTICE_FULLSCREEN_MAX_AGE_MS) {
               useUiStore.getState().showNotice(pending.text)
             }
           }
         }
+      },
+
+      onMediaSnapshot: (snapshot) => {
+        useMediaStore.getState().applySnapshot(snapshot)
       },
 
       onNotice: (text) => {
@@ -86,6 +99,7 @@ export function useBrowserBridge(): void {
 
       onUnavailable: () => {
         useTabsStore.getState().markUnavailable()
+        useMediaStore.getState().retainTabs([])
         useUiStore.getState().showNotice('The browser engine is not available.')
       }
     })

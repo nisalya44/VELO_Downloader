@@ -5,6 +5,7 @@ export const IpcChannels = {
   layoutSetPageBounds: 'layout:set-page-bounds',
   layoutGetPageBounds: 'layout:get-page-bounds',
   browserGetState: 'browser:get-state',
+  mediaGetSnapshot: 'media:get-snapshot',
   browserNewTab: 'browser:new-tab',
   browserCloseTab: 'browser:close-tab',
   browserActivateTab: 'browser:activate-tab',

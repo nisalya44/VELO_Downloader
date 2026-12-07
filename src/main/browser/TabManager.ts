@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { app, WebContentsView, type Input, type Session, type WebContents } from 'electron'
 import { MAX_TABS, type BrowserEvent, type BrowserState, type TabState } from '@shared/browser'
 import type { PageBounds } from '@shared/types'
+import type { MediaDetectionSnapshot } from '@shared/media'
 import type { LayoutController } from '../window/LayoutController'
 import type { InterceptedDownload } from './browserSession'
 import { PopupThrottle, isAllowedFrameNavigation, nextActiveAfterClose } from './browserRules'
@@ -9,6 +10,13 @@ import { getRendererCrashTransition } from './rendererCrash'
 import { selectFaviconUrl } from './favicon'
 import { getGoogleAuthenticationUrl, isGoogleAccountsHost } from './googleAuth'
 import { resolveAddressInput } from './UrlPolicy'
+import {
+  isNewMainFrameDocumentNavigation,
+  type MediaCandidateInput,
+  type MediaDetectionCoordinator
+} from '../media/MediaDetectionCoordinator'
+import type { Html5MediaDetector } from '../media/Html5MediaDetector'
+import type { EmbeddedStreamingActivityInput } from '../media/NetworkMediaDetector'
 
 /** What the TabManager needs from the application window. AppWindow implements this. */
 export interface BrowserHost {
@@ -26,6 +34,8 @@ export interface TabManagerOptions {
   host: BrowserHost
   layout: LayoutController
   session: Session
+  mediaDetection: MediaDetectionCoordinator
+  html5MediaDetector: Html5MediaDetector
   /** Phase 5 connects the download manager here. */
   onDownloadRequested?: (info: InterceptedDownload, tabId: string | null) => void
 }
@@ -57,6 +67,8 @@ export class TabManager {
   private readonly host: BrowserHost
   private readonly layout: LayoutController
   private readonly session: Session
+  private readonly mediaDetection: MediaDetectionCoordinator
+  private readonly html5MediaDetector: Html5MediaDetector
   private readonly onDownloadRequested: TabManagerOptions['onDownloadRequested']
   private readonly tabs = new Map<string, TabRecord>()
   private readonly unsubscribeLayout: () => void
@@ -70,6 +82,8 @@ export class TabManager {
     this.host = options.host
     this.layout = options.layout
     this.session = options.session
+    this.mediaDetection = options.mediaDetection
+    this.html5MediaDetector = options.html5MediaDetector
     this.onDownloadRequested = options.onDownloadRequested
 
     const first = this.createRecord()
@@ -84,6 +98,13 @@ export class TabManager {
     const tabs: TabState[] = []
     for (const record of this.tabs.values()) tabs.push(this.describe(record))
     return { tabs, activeTabId: this.activeId, fullscreen: this.fullscreenTabId === this.activeId }
+  }
+
+  /** Returns a detached media snapshot only for an existing browser tab. */
+  getMediaSnapshot(tabId: string): MediaDetectionSnapshot | null {
+    if (this.disposed || !this.tabs.has(tabId)) return null
+
+    return this.mediaDetection.getSnapshot(tabId)
   }
 
   /** Which tab owns this WebContents? Detection and downloads use this to attribute data to the right tab. */
@@ -127,6 +148,8 @@ export class TabManager {
       this.host.setFullScreen(false)
     }
     this.destroyView(record)
+    this.html5MediaDetector.closeTab(id)
+    this.mediaDetection.closeTab(id)
     this.tabs.delete(id)
 
     if (next === null) {
@@ -241,6 +264,59 @@ export class TabManager {
   }
 
   /** Called by the session when a page tries to download a file. Phase 3 refuses; Phase 5 will accept. */
+  /** Adds a sanitized network-media observation to its owning browser tab. */
+  handleMediaRequest(
+    candidate: MediaCandidateInput,
+    webContentsId: number | null
+  ): void {
+    if (this.disposed || webContentsId === null) return
+
+    const tabId = this.tabIdForWebContents(webContentsId)
+    if (tabId === null) return
+
+    const previous = this.mediaDetection.getSnapshot(tabId)
+    if (!previous) return
+
+    const next = this.mediaDetection.addCandidate(
+      tabId,
+      previous.generation,
+      candidate
+    )
+
+    if (!next || next.revision === previous.revision) return
+
+    this.host.sendToUi({
+      type: 'media-state',
+      snapshot: next
+    })
+  }
+  /** Records sanitized embedded-player activity for its owning tab. */
+  handleStreamingActivity(
+    activity: EmbeddedStreamingActivityInput,
+    webContentsId: number | null
+  ): void {
+    if (this.disposed || webContentsId === null) return
+
+    const tabId = this.tabIdForWebContents(webContentsId)
+    if (tabId === null) return
+
+    const previous = this.mediaDetection.getSnapshot(tabId)
+    if (!previous) return
+
+    const next = this.mediaDetection.recordEmbeddedStreamingActivity(
+      tabId,
+      previous.generation,
+      activity.frameId,
+      activity.provider
+    )
+
+    if (!next || next.revision === previous.revision) return
+
+    this.host.sendToUi({
+      type: 'media-state',
+      snapshot: next
+    })
+  }
   handleInterceptedDownload(info: InterceptedDownload, webContentsId: number | null): void {
     const tabId = webContentsId === null ? null : this.tabIdForWebContents(webContentsId)
     this.onDownloadRequested?.(info, tabId)
@@ -256,15 +332,22 @@ export class TabManager {
       this.fullscreenTabId = null
       this.host.setFullScreen(false)
     }
-    for (const record of this.tabs.values()) this.destroyView(record)
+    for (const record of this.tabs.values()) {
+      this.destroyView(record)
+      this.html5MediaDetector.closeTab(record.id)
+      this.mediaDetection.closeTab(record.id)
+    }
     this.tabs.clear()
   }
 
   // ---------------------------------------------------------------- internals
 
   private createRecord(): TabRecord {
+    const id = randomUUID()
+    this.mediaDetection.registerTab(id)
+
     return {
-      id: randomUUID(),
+      id,
       view: null,
       title: '',
       url: '',
@@ -341,6 +424,60 @@ export class TabManager {
       this.scheduleEmit()
     }
 
+    const inspectMedia = (): void => {
+      if (!live()) return
+      this.html5MediaDetector.scheduleInspection(record.id, contents)
+    }
+
+    contents.on('did-start-navigation', (details) => {
+      if (!live()) return
+
+      if (!isNewMainFrameDocumentNavigation(details)) {
+        if (details.isMainFrame || details.isSameDocument) return
+
+        const frame = details.frame
+
+        if (
+          !frame ||
+          !Number.isSafeInteger(frame.processId) ||
+          !Number.isSafeInteger(frame.routingId)
+        ) {
+          return
+        }
+
+        const frameId = `${frame.processId}:${frame.routingId}`
+        const previous = this.mediaDetection.getSnapshot(record.id)
+
+        if (!previous) return
+
+        const mediaSnapshot = this.mediaDetection.clearFrameCandidates(
+          record.id,
+          previous.generation,
+          frameId
+        )
+
+        if (mediaSnapshot && mediaSnapshot.revision !== previous.revision) {
+          this.host.sendToUi({
+            type: 'media-state',
+            snapshot: mediaSnapshot
+          })
+        }
+
+        return
+      }
+
+      this.html5MediaDetector.invalidateTab(record.id)
+
+      const mediaSnapshot = this.mediaDetection.beginDocumentNavigation(record.id)
+
+      if (mediaSnapshot) {
+        this.host.sendToUi({
+          type: 'media-state',
+          snapshot: mediaSnapshot
+        })
+      }
+    })
+
     contents.on('page-title-updated', (_event, title) => change(() => (record.title = title)))
     contents.on('page-favicon-updated', (_event, favicons) =>
       change(() => (record.faviconUrl = selectFaviconUrl(favicons)))
@@ -350,8 +487,12 @@ export class TabManager {
       change(() => {
         record.loading = false
         record.url = contents.getURL() || record.url
+        inspectMedia()
       })
     )
+
+    contents.on('media-started-playing', inspectMedia)
+    contents.on('media-paused', inspectMedia)
     contents.on('did-navigate', (_event, url) =>
       change(() => {
         record.url = url
@@ -367,6 +508,17 @@ export class TabManager {
     })
     contents.on('render-process-gone', (_event, details) => {
       if (!live()) return
+
+      this.html5MediaDetector.invalidateTab(record.id)
+
+      const mediaSnapshot = this.mediaDetection.invalidateDocument(record.id)
+
+      if (mediaSnapshot) {
+        this.host.sendToUi({
+          type: 'media-state',
+          snapshot: mediaSnapshot
+        })
+      }
 
       const transition = getRendererCrashTransition(record.id, this.fullscreenTabId)
 

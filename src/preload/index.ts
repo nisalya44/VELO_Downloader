@@ -5,6 +5,7 @@ import type { VeloApi } from '@shared/types'
 
 const browser: BrowserApi = {
   getState: () => ipcRenderer.invoke(IpcChannels.browserGetState),
+  getMediaSnapshot: (tabId) => ipcRenderer.invoke(IpcChannels.mediaGetSnapshot, tabId),
   newTab: (input) => ipcRenderer.send(IpcChannels.browserNewTab, input),
   closeTab: (tabId) => ipcRenderer.send(IpcChannels.browserCloseTab, tabId),
   activateTab: (tabId) => ipcRenderer.send(IpcChannels.browserActivateTab, tabId),

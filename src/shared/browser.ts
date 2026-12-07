@@ -1,3 +1,4 @@
+import type { MediaDetectionSnapshot } from './media'
 /**
  * Browser model shared by the trusted UI and the main-process TabManager.
  * The main process owns all tab state; the UI only displays it and sends commands.
@@ -33,12 +34,14 @@ export type UiCommand = 'focus-address' | 'open-downloads'
 
 export type BrowserEvent =
   | { type: 'state'; state: BrowserState }
+  | { type: 'media-state'; snapshot: MediaDetectionSnapshot }
   | { type: 'notice'; text: string }
   | { type: 'command'; command: UiCommand }
 
 /** Browser API exposed to the trusted UI as window.velo.browser. */
 export interface BrowserApi {
   getState(): Promise<BrowserState>
+  getMediaSnapshot(tabId: string): Promise<MediaDetectionSnapshot | null>
   newTab(input?: string): void
   closeTab(tabId: string): void
   activateTab(tabId: string): void

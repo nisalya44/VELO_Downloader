@@ -59,13 +59,15 @@ export class AppWindow {
   private readonly uiView: WebContentsView
   private readonly trust: UiTrustPolicy
   private readonly onClosed: () => void
+  private readonly canClose: () => boolean
   private readonly resizeListeners = new Set<() => void>()
   private showTimer: NodeJS.Timeout | null = null
   private recoveries = 0
   private disposed = false
 
-  constructor(onClosed: () => void) {
+  constructor(onClosed: () => void, canClose: () => boolean = () => true) {
     this.onClosed = onClosed
+    this.canClose = canClose
 
     const devServerUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
     this.trust = createUiTrustPolicy({
@@ -271,9 +273,15 @@ export class AppWindow {
     this.win.on('enter-full-screen', refit)
     this.win.on('leave-full-screen', refit)
 
+    this.win.on('close', (event) => {
+      if (this.disposed || this.canClose()) return
+
+      event.preventDefault()
+      this.onClosed()
+    })
+
     this.win.on('closed', () => {
       this.dispose()
-      this.onClosed()
     })
   }
 

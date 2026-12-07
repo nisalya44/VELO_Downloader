@@ -1,4 +1,10 @@
 import { session, type Session } from 'electron'
+import type { MediaCandidateInput } from '../media/MediaDetectionCoordinator'
+import {
+  parseEmbeddedStreamingActivityRequest,
+  parseNetworkMediaRequest
+} from '../media/NetworkMediaDetector'
+import type { EmbeddedStreamingActivityInput } from '../media/NetworkMediaDetector'
 
 /** Websites live in their own persistent session, separate from VELO's own UI session. */
 export const BROWSER_PARTITION = 'persist:velo-browser'
@@ -18,6 +24,8 @@ export interface InterceptedDownload {
 
 export interface BrowserSessionHooks {
   onDownloadIntercepted(info: InterceptedDownload, webContentsId: number | null): void
+  onMediaRequest(candidate: MediaCandidateInput, webContentsId: number | null): void
+  onStreamingActivity(activity: EmbeddedStreamingActivityInput, webContentsId: number | null): void
 }
 
 /** Configures the website session once: deny-by-default permissions, normal user agent, download interception. */
@@ -63,6 +71,54 @@ export function createBrowserSession(hooks: BrowserSessionHooks): Session {
   // Keep Electron's actual default User-Agent; do not disguise the embedded browser.
 
 
+  /**
+   * Read-only observation of recognizable media requests from every frame.
+   *
+   * No request headers, cookies, request bodies or response bodies are read.
+   * The callback always allows the original request to continue.
+   */
+  ses.webRequest.onBeforeRequest(
+    { urls: ['http://*/*', 'https://*/*'] },
+    (details, callback) => {
+      try {
+        const frame = details.frame
+
+        if (
+          frame &&
+          typeof details.webContentsId === 'number' &&
+          Number.isSafeInteger(frame.processId) &&
+          Number.isSafeInteger(frame.routingId)
+        ) {
+          const requestDetails = {
+            url: details.url,
+            resourceType: details.resourceType,
+            frameId: `${frame.processId}:${frame.routingId}`
+          }
+
+          const candidate = parseNetworkMediaRequest(requestDetails)
+
+          if (candidate) {
+            hooks.onMediaRequest(candidate, details.webContentsId)
+          }
+
+          // Recognize embedded YouTube activity separately from downloadable media.
+          const streamingActivity =
+            parseEmbeddedStreamingActivityRequest(requestDetails)
+
+          if (streamingActivity) {
+            hooks.onStreamingActivity(
+              streamingActivity,
+              details.webContentsId
+            )
+          }
+        }
+      } catch {
+        // Detection must never interrupt a website request.
+      }
+
+      callback({})
+    }
+  )
   // Page-initiated downloads are never saved by Electron's default dialog.
   ses.on('will-download', (event, item, webContents) => {
     event.preventDefault()
