@@ -97,6 +97,7 @@ export function registerDownloadIpcHandlers(
           throw new Error('Only completed, failed or cancelled downloads can be removed from the list.')
         }
         await fileManager.removePartial(record.partialPath)
+        await fileManager.removeWorkDirectory(record.partialPath)
         await manager.remove(id)
         return
       }

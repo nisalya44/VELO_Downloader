@@ -4,3 +4,8 @@ dist/
 *.log
 .DS_Store
 *.tsbuildinfo
+
+# Extraction tools downloaded by "npm run fetch-binaries"
+resources/bin/*
+!resources/bin/.gitkeep
+!resources/bin/README.md

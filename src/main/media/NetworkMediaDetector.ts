@@ -114,7 +114,10 @@ export function parseNetworkMediaRequest(
     ? lastSegment.slice(dot + 1)
     : ''
 
-  const manifestSource = MANIFEST_SOURCES[extension]
+  // Many sites do not end the path in .m3u8 ("/hls/master.m3u8/token", "?file=a.m3u8").
+  const hint = /\.(m3u8|mpd)(?=$|[/?&#;%])/i.exec(parsed.pathname + parsed.search)
+  const manifestExtension = MANIFEST_SOURCES[extension] ? extension : (hint?.[1]?.toLowerCase() ?? '')
+  const manifestSource = MANIFEST_SOURCES[manifestExtension]
 
   if (
     manifestSource &&
@@ -126,7 +129,7 @@ export function parseNetworkMediaRequest(
       source: manifestSource,
       title: null,
       mimeType: null,
-      container: extension,
+      container: manifestExtension,
       width: null,
       height: null,
       durationSeconds: null,
@@ -160,6 +163,67 @@ export function parseNetworkMediaRequest(
     frameId
   }
 }
+export interface NetworkMediaResponseDetails extends NetworkMediaRequestDetails {
+  /** The response Content-Type header. No other header is read. */
+  contentType: unknown
+}
+
+/**
+ * Recognizes a manifest by what the server says it is, for sites that hide the stream behind
+ * an address with no .m3u8/.mpd ("/api/stream?id=5", "/master.txt"). Only the Content-Type is read.
+ */
+export function parseNetworkMediaResponse(value: unknown): MediaCandidateInput | null {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return null
+  const record = value as Record<string, unknown>
+  const contentType = typeof record.contentType === 'string' ? record.contentType.toLowerCase() : ''
+  const source: 'hls' | 'dash' | null = /mpegurl/.test(contentType)
+    ? 'hls'
+    : /dash\+xml/.test(contentType)
+      ? 'dash'
+      : null
+  if (source === null) return null
+
+  // Reuse the request checks (URL, frame, resource type) with a manifest-shaped extension.
+  const base = parseNetworkMediaRequest({ ...record, url: record.url })
+  if (base !== null) return base
+  const resourceType = record.resourceType
+  const url = record.url
+  const frameId = record.frameId ?? null
+  if (
+    typeof url !== 'string' || url.length === 0 || url.length > MAX_URL_LENGTH || url !== url.trim() ||
+    typeof resourceType !== 'string' || !MANIFEST_RESOURCE_TYPES.has(resourceType) ||
+    (frameId !== null && (typeof frameId !== 'string' || frameId.length > 64 || !/^\d+:\d+$/.test(frameId)))
+  ) {
+    return null
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    return null
+  }
+  if (
+    (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') ||
+    parsed.hostname === '' || parsed.username !== '' || parsed.password !== ''
+  ) {
+    return null
+  }
+  return {
+    url,
+    kind: 'unknown',
+    source,
+    title: null,
+    mimeType: null,
+    container: source === 'hls' ? 'm3u8' : 'mpd',
+    width: null,
+    height: null,
+    durationSeconds: null,
+    sizeBytes: null,
+    protection: 'unknown',
+    frameId
+  }
+}
+
 export interface EmbeddedStreamingActivityInput {
   provider: 'youtube'
   /** Internal Electron frame identity only. */

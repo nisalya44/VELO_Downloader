@@ -18,6 +18,14 @@ export interface DownloadProgressUpdate {
   partialPath?: string
   speedBytesPerSec?: number | null
   etaSeconds?: number | null
+  /** 'merging' while FFmpeg assembles the final file. Omit to keep the current phase. */
+  phase?: 'downloading' | 'merging'
+  /**
+   * Correct the displayed name/container when the real file type differs from the
+   * planned one. Must be supplied together with filePath and partialPath.
+   */
+  fileName?: string
+  container?: string | null
 }
 
 export interface DownloadExecutionResult {
@@ -290,7 +298,7 @@ export class DownloadManager {
       await this.updateRecord({ ...record, status: 'cancelled', updatedAt: this.now(), errorMessage: null })
       return
     }
-    if (record.status === 'downloading') {
+    if (record.status === 'downloading' || record.status === 'merging') {
       await this.stopActive(id, 'cancel')
       return
     }
@@ -305,7 +313,7 @@ export class DownloadManager {
   async remove(id: string): Promise<void> {
     this.assertReadyForMutation()
     const record = this.requireRecord(id)
-    if (record.status === 'downloading') await this.stopActive(id, 'cancel')
+    if (record.status === 'downloading' || record.status === 'merging') await this.stopActive(id, 'cancel')
     else if (record.status === 'queued') this.queue.removePending(id)
 
     await this.repository.remove(id)
@@ -467,10 +475,13 @@ export class DownloadManager {
   private async persistProgress(id: string, update: DownloadProgressUpdate): Promise<void> {
     this.assertProgress(update)
     const current = this.records.get(id)
-    if (!current || current.status !== 'downloading') return
+    if (!current || (current.status !== 'downloading' && current.status !== 'merging')) return
 
     const next: DownloadRecord = {
       ...current,
+      status: update.phase ?? current.status,
+      fileName: update.fileName === undefined ? current.fileName : update.fileName,
+      container: update.container === undefined ? current.container : update.container,
       filePath: update.filePath === undefined ? current.filePath : update.filePath,
       partialPath: update.partialPath === undefined ? current.partialPath : update.partialPath,
       receivedBytes: update.receivedBytes,
@@ -618,6 +629,15 @@ export class DownloadManager {
       update.partialPath.trim() === ''
     )) {
       throw new TypeError('Progress filePath and partialPath must be non-empty paths.')
+    }
+    if (update.phase !== undefined && update.phase !== 'downloading' && update.phase !== 'merging') {
+      throw new TypeError('Progress phase must be "downloading" or "merging".')
+    }
+    if ((update.fileName !== undefined || update.container !== undefined) && !hasFilePath) {
+      throw new TypeError('Progress fileName and container changes must be supplied with filePath and partialPath.')
+    }
+    if (update.fileName !== undefined && (typeof update.fileName !== 'string' || update.fileName.trim() === '')) {
+      throw new TypeError('Progress fileName must be a non-empty string.')
     }
   }
 

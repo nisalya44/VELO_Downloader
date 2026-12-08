@@ -1,5 +1,6 @@
 import type { BrowserApi } from './browser'
 import type { DownloadsApi } from './downloads'
+import type { ExtractorApi } from './extractor'
 
 export interface AppInfo {
   name: string
@@ -37,4 +38,5 @@ export interface VeloApi {
   getPageBounds(): Promise<PageBounds>
   browser: BrowserApi
   downloads: DownloadsApi
+  extractor: ExtractorApi
 }

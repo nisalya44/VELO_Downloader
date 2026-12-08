@@ -18,7 +18,11 @@ export const IpcChannels = {
   downloadsList: 'downloads:list',
   downloadsAddFromMedia: 'downloads:add-from-media',
   downloadsAction: 'downloads:action',
-  downloadsChanged: 'downloads:changed'
+  downloadsChanged: 'downloads:changed',
+  extractorGetStatus: 'extractor:get-status',
+  extractorProbeTab: 'extractor:probe-tab',
+  extractorProbeUrl: 'extractor:probe-url',
+  extractorAddFromProbe: 'extractor:add-from-probe'
 } as const
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels]

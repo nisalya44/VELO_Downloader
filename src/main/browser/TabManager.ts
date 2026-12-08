@@ -107,6 +107,58 @@ export class TabManager {
     return this.mediaDetection.getSnapshot(tabId)
   }
 
+  /**
+   * The address of the page open in a tab, for trusted main-process services (the extraction
+   * engine). The renderer names a tab; it never supplies the URL itself.
+   */
+  getPageUrlForMainProcess(tabId: string): string | null {
+    if (this.disposed) return null
+    const record = this.tabs.get(tabId)
+    if (!record || record.view === null || record.url === '') return null
+    return record.url
+  }
+
+  /**
+   * Addresses of the frames embedded in a tab's page (iframes, including nested ones).
+   * The extraction engine uses them to find embedded video players. Main process only.
+   */
+  getEmbeddedFrameUrlsForMainProcess(tabId: string): string[] {
+    if (this.disposed) return []
+    const record = this.tabs.get(tabId)
+    if (!record || record.view === null || record.view.webContents.isDestroyed()) return []
+    try {
+      const main = record.view.webContents.mainFrame
+      return main.framesInSubtree.filter((frame) => frame !== main).map((frame) => frame.url)
+    } catch {
+      return []
+    }
+  }
+
+  /** http(s) media addresses the browser saw in this tab (playing video, HLS/DASH manifests). Main process only. */
+  getDetectedMediaForMainProcess(tabId: string): ReturnType<MediaDetectionCoordinator['listHttpSourcesForMainProcess']> {
+    if (this.disposed || !this.tabs.has(tabId)) return []
+    return this.mediaDetection.listHttpSourcesForMainProcess(tabId)
+  }
+
+  /** Troubleshooting lines about what the detector holds for a tab. Main process only. */
+  getDetectionDebugForMainProcess(tabId: string): string[] {
+    if (this.disposed || !this.tabs.has(tabId)) return []
+    return this.mediaDetection.debugSummaryForMainProcess(tabId)
+  }
+
+  /** The longest video length the page's own player reported (works even for blob players). Main process only. */
+  getPlayerDurationForMainProcess(tabId: string): number | null {
+    if (this.disposed || !this.tabs.has(tabId)) return null
+    return this.mediaDetection.longestDurationForMainProcess(tabId)
+  }
+
+  /** The page title of a tab, used to name a video the site itself does not title. */
+  getPageTitleForMainProcess(tabId: string): string | null {
+    if (this.disposed) return null
+    const title = this.tabs.get(tabId)?.title.trim() ?? ''
+    return title === '' ? null : title.slice(0, 200)
+  }
+
   /** Which tab owns this WebContents? Detection and downloads use this to attribute data to the right tab. */
   tabIdForWebContents(webContentsId: number): string | null {
     for (const record of this.tabs.values()) {

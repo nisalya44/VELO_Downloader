@@ -24,6 +24,17 @@ export const mediaDownloadInputSchema = z.strictObject({
   candidateId: z.string().min(1).max(64).regex(/^[A-Za-z0-9-]+$/)
 })
 
+/** The renderer names a tab; the main process reads that tab's real URL. */
+export const extractorProbeTabSchema = z.strictObject({ tabId: tabIdSchema })
+
+/** A link typed or pasted into the trusted VELO UI (like the address bar, it is validated again in main). */
+export const extractorProbeUrlSchema = z.strictObject({ url: z.string().trim().min(1).max(2048) })
+
+export const extractorAddRequestSchema = z.strictObject({
+  probeId: z.string().regex(/^[A-Za-z0-9-]{1,64}$/),
+  optionId: z.string().regex(/^[a-z]-[a-z0-9]{1,12}$/)
+})
+
 export const downloadActionRequestSchema = z.strictObject({
   action: z.enum(['pause', 'resume', 'cancel', 'retry', 'remove', 'open-file', 'open-folder']),
   id: z.string().min(1).max(128)
