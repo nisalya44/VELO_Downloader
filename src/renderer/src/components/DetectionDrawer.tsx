@@ -7,6 +7,7 @@ import {
 import { useMediaStore } from '../stores/mediaStore'
 import { useTabsStore } from '../stores/tabsStore'
 import { useUiStore } from '../stores/uiStore'
+import { ExtractorPanel } from './ExtractorPanel'
 import { CloseIcon, FilmIcon, ShieldIcon } from './ui/Icons'
 import { Badge, IconButton } from './ui/primitives'
 import type {
@@ -42,10 +43,11 @@ const SOURCES = [
     name: 'Embedded player activity',
     detail: 'Aggregated embedded streaming requests; not a download source',
     active: true
-  },  {
+  },
+  {
     name: 'Site extraction',
-    detail: 'Supported websites through the extraction engine',
-    active: false
+    detail: 'YouTube and other supported websites through the extraction engine',
+    active: true
   }
 ] as const
 
@@ -362,6 +364,15 @@ export function DetectionDrawer() {
               })}
             </div>
           )}
+
+          {activeTab ? (
+            <section>
+              <h3 className="mb-2 text-[11px] font-medium tracking-wider text-velo-muted uppercase">
+                Download from this page
+              </h3>
+              <ExtractorPanel source={{ kind: 'tab', tabId: activeTab.id, hasPage: activeTab.hasPage }} />
+            </section>
+          ) : null}
 
           <section>
             <h3 className="mb-2 text-[11px] font-medium tracking-wider text-velo-muted uppercase">

@@ -469,6 +469,64 @@ export class MediaDetectionCoordinator {
     return state.candidates.get(candidateId)?.sourceUrl ?? null
   }
 
+  /**
+   * Main-process-only list of the http(s) media addresses seen in a tab's current document.
+   * Used by the extraction engine to find the page's own video. Blob URLs and DRM-marked
+   * candidates are left out. Never expose through IPC.
+   */
+  listHttpSourcesForMainProcess(tabId: string): Array<{
+    url: string
+    source: MediaDetectionSource
+    container: string | null
+    durationSeconds: number | null
+  }> {
+    const state = this.activeState(tabId)
+    if (!state) return []
+
+    const found: Array<{ url: string; source: MediaDetectionSource; container: string | null; durationSeconds: number | null }> = []
+    for (const { summary, sourceUrl } of state.candidates.values()) {
+      if (summary.protection === 'drm-protected') continue
+      if (!sourceUrl.startsWith('http://') && !sourceUrl.startsWith('https://')) continue
+      found.push({
+        url: sourceUrl,
+        source: summary.source,
+        container: summary.container,
+        durationSeconds: summary.durationSeconds
+      })
+    }
+    return found
+  }
+
+  /** One safe line per detected candidate (no query strings) for troubleshooting. Main process only. */
+  debugSummaryForMainProcess(tabId: string): string[] {
+    const state = this.activeState(tabId)
+    if (!state) return []
+    return [...state.candidates.values()].map(({ summary, sourceUrl }) => {
+      let where = sourceUrl.slice(0, 20)
+      try {
+        const parsed = new URL(sourceUrl)
+        where = `${parsed.protocol}//${parsed.host}${parsed.pathname}`.slice(0, 140)
+      } catch {
+        // keep the short prefix
+      }
+      return `${summary.source} ${where} duration=${summary.durationSeconds ?? '?'}`
+    })
+  }
+
+  /** The longest media length the page's players reported, blob or not. Main process only. */
+  longestDurationForMainProcess(tabId: string): number | null {
+    const state = this.activeState(tabId)
+    if (!state) return null
+    let longest: number | null = null
+    for (const { summary } of state.candidates.values()) {
+      const seconds = summary.durationSeconds
+      if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 && (longest === null || seconds > longest)) {
+        longest = seconds
+      }
+    }
+    return longest
+  }
+
   /** Removes all state belonging to a closed tab. Safe to repeat. */
   closeTab(tabId: string): void {
     if (this.disposed) return

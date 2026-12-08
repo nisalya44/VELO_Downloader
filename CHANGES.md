@@ -1,0 +1,13 @@
+# VELO universal downloader - v10 (extract over your project folder, choose Replace)
+
+v10: multi-engine download chain. Each download tries engines in order and switches automatically when one fails:
+  plain file  : plain downloader -> browser engine -> yt-dlp -> FFmpeg
+  HLS/DASH    : yt-dlp -> FFmpeg
+  other pages : yt-dlp
+Also fixes "Invalid download request." (option id 'direct' is now 'v-direct').
+Earlier fixes included: lists trailer + full movie, finds hidden streams, browser-like requests, browser-engine download for HTTP 403.
+
+This zip contains the WHOLE update (all earlier versions included): 18 new files and 18 overwritten files, placed at their project paths.
+New in v10: src/main/downloads/FfmpegDownloadExecutor.ts. Changed in v10: createUniversalExecutor.ts, ExtractorService.ts, index.ts, tests.
+
+Then: npm run fetch-binaries   and   npm run dev

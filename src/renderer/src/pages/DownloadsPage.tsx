@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 import { countDownloadsByFilter, filterDownloads, type DownloadAction, type DownloadFilter } from '@shared/downloads'
 import { DownloadRow } from '../components/DownloadRow'
+import { ExtractorPanel } from '../components/ExtractorPanel'
 import { DownloadIcon, SearchIcon } from '../components/ui/Icons'
 import { Card, EmptyState, PageHeader } from '../components/ui/primitives'
 import { useDownloadsStore } from '../stores/downloadsStore'
@@ -57,7 +58,7 @@ export function DownloadsPage() {
           <EmptyState
             icon={<DownloadIcon size={22} />}
             title="No downloads yet"
-            body="Direct media files you queue will appear here with live progress, speed, file size and controls."
+            body="Paste a video link above, or queue media from the browser. Downloads appear here with live progress, speed, file size and controls."
           />
         </Card>
       )
@@ -99,6 +100,16 @@ export function DownloadsPage() {
       <PageHeader title="Downloads" subtitle="Queue, history and progress for every download." />
 
       <div className="mx-auto max-w-4xl space-y-5 px-8 py-6">
+        <Card className="space-y-3 px-4 py-4">
+          <div>
+            <h2 className="text-sm font-semibold text-velo-text">Download from a link</h2>
+            <p className="mt-0.5 text-xs text-velo-muted">
+              Works with YouTube and many other video sites. Pick a quality, then VELO downloads and merges it for you.
+            </p>
+          </div>
+          <ExtractorPanel source={{ kind: 'url' }} />
+        </Card>
+
         <div className="grid grid-cols-4 gap-3">
           {SUMMARY.map((tile) => (
             <Card key={tile.id} className="px-4 py-3.5">

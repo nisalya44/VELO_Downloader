@@ -6,6 +6,7 @@ import {
   mkdir,
   open,
   realpath,
+  rm,
   unlink
 } from 'node:fs/promises'
 import * as path from 'node:path'
@@ -211,6 +212,48 @@ export class DownloadFileManager {
       }
       // unlink removes a symlink itself, never its target.
       await unlink(safePath)
+    } catch (error) {
+      if (!isNodeError(error, 'ENOENT')) throw error
+    }
+  }
+
+  /**
+   * Private scratch directory for one extraction-engine job. It sits next to the
+   * .part file and holds yt-dlp's intermediate streams so a paused job can resume.
+   */
+  async prepareWorkDirectory(partialPath: string): Promise<string> {
+    const root = await this.getRoot()
+    const safePartial = this.validateManagedPath(root, partialPath, '.part')
+    const directory = `${safePartial}.work`
+
+    try {
+      const info = await lstat(directory)
+      if (info.isSymbolicLink() || !info.isDirectory()) {
+        throw new Error('The extraction work path is not a regular directory.')
+      }
+    } catch (error) {
+      if (!isNodeError(error, 'ENOENT')) throw error
+      await mkdir(directory, { mode: 0o700 })
+    }
+    return directory
+  }
+
+  /** Delete a job's scratch directory. Never follows a symlink. */
+  async removeWorkDirectory(partialPath: string | null): Promise<void> {
+    if (partialPath === null) return
+
+    const root = await this.getRoot()
+    const safePartial = this.validateManagedPath(root, partialPath, '.part')
+    const directory = `${safePartial}.work`
+
+    try {
+      const info = await lstat(directory)
+      if (info.isSymbolicLink()) {
+        await unlink(directory)
+        return
+      }
+      if (!info.isDirectory()) return
+      await rm(directory, { recursive: true, force: true })
     } catch (error) {
       if (!isNodeError(error, 'ENOENT')) throw error
     }

@@ -2,7 +2,8 @@ import { session, type Session } from 'electron'
 import type { MediaCandidateInput } from '../media/MediaDetectionCoordinator'
 import {
   parseEmbeddedStreamingActivityRequest,
-  parseNetworkMediaRequest
+  parseNetworkMediaRequest,
+  parseNetworkMediaResponse
 } from '../media/NetworkMediaDetector'
 import type { EmbeddedStreamingActivityInput } from '../media/NetworkMediaDetector'
 
@@ -26,6 +27,8 @@ export interface BrowserSessionHooks {
   onDownloadIntercepted(info: InterceptedDownload, webContentsId: number | null): void
   onMediaRequest(candidate: MediaCandidateInput, webContentsId: number | null): void
   onStreamingActivity(activity: EmbeddedStreamingActivityInput, webContentsId: number | null): void
+  /** True when VELO itself started this download (it must then be allowed to proceed). */
+  claimDownload?(item: Electron.DownloadItem): boolean
 }
 
 /** Configures the website session once: deny-by-default permissions, normal user agent, download interception. */
@@ -83,16 +86,16 @@ export function createBrowserSession(hooks: BrowserSessionHooks): Session {
       try {
         const frame = details.frame
 
-        if (
-          frame &&
-          typeof details.webContentsId === 'number' &&
-          Number.isSafeInteger(frame.processId) &&
-          Number.isSafeInteger(frame.routingId)
-        ) {
+        // Requests made by a web worker (some players load their playlist there) have no frame.
+        // They are still this tab's requests, so they are kept with no frame identity.
+        if (typeof details.webContentsId === 'number') {
           const requestDetails = {
             url: details.url,
             resourceType: details.resourceType,
-            frameId: `${frame.processId}:${frame.routingId}`
+            frameId:
+              frame && Number.isSafeInteger(frame.processId) && Number.isSafeInteger(frame.routingId)
+                ? `${frame.processId}:${frame.routingId}`
+                : null
           }
 
           const candidate = parseNetworkMediaRequest(requestDetails)
@@ -103,7 +106,9 @@ export function createBrowserSession(hooks: BrowserSessionHooks): Session {
 
           // Recognize embedded YouTube activity separately from downloadable media.
           const streamingActivity =
-            parseEmbeddedStreamingActivityRequest(requestDetails)
+            requestDetails.frameId === null
+              ? null
+              : parseEmbeddedStreamingActivityRequest(requestDetails)
 
           if (streamingActivity) {
             hooks.onStreamingActivity(
@@ -119,8 +124,49 @@ export function createBrowserSession(hooks: BrowserSessionHooks): Session {
       callback({})
     }
   )
+
+  /**
+   * Second read-only pass: spot HLS/DASH playlists by their Content-Type. Only that one response
+   * header is read; nothing is changed, so the page keeps working exactly as before.
+   */
+  const loggedMedia = new Set<string>()
+  ses.webRequest.onHeadersReceived(
+    { urls: ['http://*/*', 'https://*/*'] },
+    (details, callback) => {
+      try {
+        if (typeof details.webContentsId === 'number' && details.responseHeaders) {
+          const key = Object.keys(details.responseHeaders).find((name) => name.toLowerCase() === 'content-type')
+          const raw = key === undefined ? undefined : details.responseHeaders[key]
+          const contentType = Array.isArray(raw) ? raw[0] : raw
+          const frame = details.frame
+          const candidate = parseNetworkMediaResponse({
+            url: details.url,
+            resourceType: details.resourceType,
+            contentType,
+            frameId:
+              frame && Number.isSafeInteger(frame.processId) && Number.isSafeInteger(frame.routingId)
+                ? `${frame.processId}:${frame.routingId}`
+                : null
+          })
+          if (candidate) hooks.onMediaRequest(candidate, details.webContentsId)
+          // Troubleshooting aid: note media-looking responses (address without query, type only).
+          if (/^(video|audio)\/|mpegurl|dash\+xml|octet-stream|mp2t/.test(String(contentType ?? '').toLowerCase())) {
+            const shown = details.url.split('?')[0]?.slice(0, 140) ?? ''
+            if (!loggedMedia.has(shown) && loggedMedia.size < 60) {
+              loggedMedia.add(shown)
+              console.log(`[velo-media] ${String(contentType)} ${shown}`)
+            }
+          }
+        }
+      } catch {
+        // Detection must never interrupt a website response.
+      }
+      callback({})
+    }
+  )
   // Page-initiated downloads are never saved by Electron's default dialog.
   ses.on('will-download', (event, item, webContents) => {
+    if (hooks.claimDownload?.(item)) return
     event.preventDefault()
     hooks.onDownloadIntercepted(
       {

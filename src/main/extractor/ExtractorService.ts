@@ -1,0 +1,565 @@
+import { randomUUID } from 'node:crypto'
+import type { ExtractorProbeView, ExtractorQualityOption, ExtractorStatus } from '@shared/extractor'
+import { sanitizeDownloadFileName } from '../downloads/DownloadFileManager.ts'
+import { DIRECT_MEDIA_EXTENSIONS } from '../downloads/createMediaDownloadRecord.ts'
+import { withRefererFetch } from '../downloads/fallbackFetch.ts'
+import type { DownloadRecord } from '../downloads/DownloadTypes.ts'
+import {
+  describeJsRuntime,
+  extractorEnvironment,
+  type ResolvedExtractor
+} from './binaries.ts'
+import {
+  buildPlaylistOptions,
+  buildVideoOptions,
+  normalizeProbe,
+  ProbeError,
+  type NormalizedProbe,
+  type PlaylistEntry
+} from './extractorInfo.ts'
+import type { ProbeCandidate, ProbeOrigin } from './embeddedPlayers.ts'
+import {
+  buildProbeArguments,
+  ENGINE_MISSING_MESSAGE,
+  friendlyYtDlpError,
+  UNSUPPORTED_URL_MESSAGE,
+  withReferer
+} from './ytdlp.ts'
+import { runProcess } from './ytdlpProcess.ts'
+
+const PROBE_TTL_MS = 15 * 60 * 1000
+const MAX_STORED_PROBES = 20
+const PROBE_TIMEOUT_MS = 90_000
+const MAX_THUMBNAIL_BYTES = 250 * 1024
+const THUMBNAIL_TIMEOUT_MS = 8000
+const ALLOWED_THUMBNAIL_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
+
+export interface ExtractorServiceOptions {
+  resolve: () => ResolvedExtractor
+  cacheDir: string
+  /** Injectable for tests. Runs yt-dlp with the given arguments and returns its stdout text. */
+  runJson?: (executable: string, args: string[], env: NodeJS.ProcessEnv, signal: AbortSignal) => Promise<string>
+  fetch?: typeof fetch
+  now?: () => number
+  createId?: () => string
+}
+
+interface StoredProbe {
+  createdAt: number
+  /** Private. Never sent to the renderer. */
+  requestedUrl: string
+  /** Private. The page that embeds this video, if any. */
+  referer: string | null
+  probe: NormalizedProbe
+  thumbnailUrl: string | null
+  options: ExtractorQualityOption[]
+  /** Set for a plain media file that VELO downloads itself, without the extraction engine. */
+  directExtension?: string
+}
+
+function directExtensionOf(url: string): string | null {
+  try {
+    const path = new URL(url).pathname
+    const dot = path.lastIndexOf('.')
+    if (dot < 0 || path.lastIndexOf('/') > dot) return null
+    const extension = path.slice(dot + 1).toLowerCase()
+    return DIRECT_MEDIA_EXTENSIONS.has(extension) ? extension : null
+  } catch {
+    return null
+  }
+}
+
+function formatBytes(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB']
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024
+    unit += 1
+  }
+  return `${value >= 100 || unit === 0 ? Math.round(value) : value.toFixed(value >= 10 ? 1 : 2)} ${units[unit]}`
+}
+
+/** Accepts a person-typed link and returns a clean, credential-free http(s) URL. */
+export function normalizeExtractableUrl(input: string): string {
+  const trimmed = input.trim()
+  if (trimmed === '' || /\s/.test(trimmed)) throw new Error('Enter a single web link.')
+
+  let candidate = trimmed
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(candidate)) candidate = `https://${candidate}`
+
+  let parsed: URL
+  try {
+    parsed = new URL(candidate)
+  } catch {
+    throw new Error('That does not look like a valid web link.')
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Only http and https links are supported.')
+  }
+  const host = parsed.hostname
+  const looksLikeHost = host.includes('.') || host === 'localhost' || /^\[[0-9a-f:]+\]$/i.test(host)
+  if (host === '' || !looksLikeHost) {
+    throw new Error('That does not look like a valid web link.')
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new Error('Links that contain a username or password are not supported.')
+  }
+  return parsed.toString()
+}
+
+async function defaultRunJson(
+  executable: string,
+  args: string[],
+  env: NodeJS.ProcessEnv,
+  signal: AbortSignal
+): Promise<string> {
+  const result = await runProcess({ executable, args, env, signal, collectStdout: true })
+  if (result.aborted) throw new Error('The link check was cancelled or timed out.')
+  if (result.exitCode !== 0) throw new Error(friendlyYtDlpError(result.stderrTail))
+  return result.stdout
+}
+
+export class ExtractorService {
+  private readonly resolve: () => ResolvedExtractor
+  private readonly cacheDir: string
+  private readonly runJson: NonNullable<ExtractorServiceOptions['runJson']>
+  private readonly fetcher: typeof fetch
+  private readonly now: () => number
+  private readonly createId: () => string
+  private readonly probes = new Map<string, StoredProbe>()
+  private versionPromise: Promise<string | null> | null = null
+
+  constructor(options: ExtractorServiceOptions) {
+    this.resolve = options.resolve
+    this.cacheDir = options.cacheDir
+    this.runJson = options.runJson ?? defaultRunJson
+    this.fetcher = options.fetch ?? globalThis.fetch
+    this.now = options.now ?? Date.now
+    this.createId = options.createId ?? randomUUID
+  }
+
+  async getStatus(): Promise<ExtractorStatus> {
+    const tools = this.resolve()
+    const ytDlpVersion = tools.ytDlpPath === null ? null : await this.readVersion(tools.ytDlpPath)
+    const available = tools.ytDlpPath !== null && ytDlpVersion !== null
+    const ffmpegAvailable = tools.ffmpegPath !== null
+
+    let message: string | null = null
+    if (!available) message = ENGINE_MISSING_MESSAGE
+    else if (!ffmpegAvailable) {
+      message = 'FFmpeg was not found. High-quality YouTube downloads and audio conversion need it. Run "npm run fetch-binaries".'
+    } else if (tools.jsRuntime === null) {
+      message = 'No JavaScript runtime was found. YouTube may fail until you run "npm run fetch-binaries".'
+    }
+
+    return {
+      available,
+      ytDlpVersion,
+      ffmpegAvailable,
+      jsRuntime: describeJsRuntime(tools.jsRuntime),
+      message
+    }
+  }
+
+  /** Inspects one link and stores the private result under a short-lived probe ID. */
+  async probe(
+    rawUrl: string,
+    probeOptions: { signal?: AbortSignal; referer?: string | null; origin?: ProbeOrigin; titleHint?: string | null; durationHint?: number | null } = {}
+  ): Promise<ExtractorProbeView> {
+    const { signal } = probeOptions
+    const referer = probeOptions.referer ?? null
+    const origin = probeOptions.origin ?? 'link'
+    const requestedUrl = normalizeExtractableUrl(rawUrl)
+    const tools = this.resolve()
+    if (tools.ytDlpPath === null) throw new Error(ENGINE_MISSING_MESSAGE)
+
+    const timeout = AbortSignal.timeout(PROBE_TIMEOUT_MS)
+    const combined = signal ? AbortSignal.any([signal, timeout]) : timeout
+
+    const args = buildProbeArguments({
+      url: requestedUrl,
+      cacheDir: this.cacheDir,
+      jsRuntime: tools.jsRuntime,
+      ffmpegPath: tools.ffmpegPath,
+      referer
+    })
+    const stdout = await this.runJson(tools.ytDlpPath, args, extractorEnvironment(tools.jsRuntime), combined)
+
+    let json: unknown
+    try {
+      json = JSON.parse(stdout)
+    } catch {
+      throw new ProbeError('The extraction engine returned an unreadable result.')
+    }
+    let probe = normalizeProbe(json, requestedUrl)
+    // A raw stream usually has a meaningless name ("master", "index"). The page's own title is better.
+    const titleHint = probeOptions.titleHint?.trim() ?? ''
+    if (origin === 'detected' && probe.kind === 'video' && titleHint !== '') {
+      probe = { ...probe, title: titleHint }
+    }
+    // A raw playlist rarely states its length. The player on the page does, and the length is
+    // what tells a movie from a trailer.
+    const durationHint = probeOptions.durationHint ?? null
+    if (origin === 'detected' && probe.kind === 'video' && probe.durationSeconds === null && durationHint !== null) {
+      probe = { ...probe, durationSeconds: durationHint }
+    }
+
+    const thumbnailUrl = probe.kind === 'video' ? await this.fetchThumbnail(probe.thumbnailCandidates) : null
+    const options = probe.kind === 'video' ? buildVideoOptions(probe) : buildPlaylistOptions()
+
+    this.evictExpired()
+    const probeId = this.createId()
+    this.probes.set(probeId, {
+      createdAt: this.now(),
+      requestedUrl,
+      referer,
+      probe,
+      thumbnailUrl,
+      options
+    })
+    return this.toView(probeId, origin, probe, thumbnailUrl, options)
+  }
+
+  /**
+   * Inspects a plain media file (an .mp4 the page is playing) with one tiny ranged request.
+   * VELO's own downloader handles these, so the extraction engine is not involved.
+   */
+  async probeDirect(
+    candidate: ProbeCandidate,
+    options: { signal?: AbortSignal; titleHint?: string | null; durationHint?: number | null } = {}
+  ): Promise<ExtractorProbeView> {
+    const requestedUrl = normalizeExtractableUrl(candidate.url)
+    const extension = directExtensionOf(requestedUrl)
+    if (extension === null) throw new Error(UNSUPPORTED_URL_MESSAGE)
+
+    const timeout = AbortSignal.timeout(20_000)
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout
+    const fetcher = candidate.referer === null ? this.fetcher : withRefererFetch(this.fetcher, candidate.referer)
+    const response = await fetcher(requestedUrl, {
+      method: 'GET',
+      headers: { range: 'bytes=0-0', accept: '*/*', 'accept-encoding': 'identity' },
+      signal
+    })
+    await response.body?.cancel().catch(() => undefined)
+    // A server that guards its files may refuse VELO's check yet serve the browser engine, which does
+    // the download. The page itself is playing this file, so offer it with an unknown size.
+    const refused = response.status === 401 || response.status === 403
+    if (!refused && response.status !== 200 && response.status !== 206) {
+      throw new Error(`The video server refused the request (HTTP ${response.status}).`)
+    }
+    const type = (response.headers.get('content-type') ?? '').toLowerCase()
+    if (!refused && !/^(video|audio)\//.test(type) && !type.startsWith('application/octet-stream')) {
+      throw new Error('That address is not a media file.')
+    }
+    const range = /\/(\d+)\s*$/.exec(response.headers.get('content-range') ?? '')
+    const length = Number(response.headers.get('content-length'))
+    const total = refused
+      ? null
+      : range ? Number(range[1]) : response.status === 200 && Number.isFinite(length) && length > 0 ? length : null
+
+    const hostname = new URL(requestedUrl).hostname
+    const fileTitle = decodeURIComponent(requestedUrl.split('?')[0]?.split('/').pop() ?? '').replace(/\.[^.]+$/, '')
+    const title = options.titleHint?.trim() || fileTitle || hostname
+    const video: NormalizedProbe = {
+      kind: 'video',
+      id: null,
+      title,
+      webpageUrl: requestedUrl,
+      site: hostname,
+      uploader: null,
+      durationSeconds: options.durationHint ?? null,
+      thumbnailCandidates: [],
+      formats: []
+    }
+    const option: ExtractorQualityOption = {
+      id: 'v-direct',
+      kind: 'video',
+      label: 'Original file',
+      detail: `${extension.toUpperCase()}${total !== null ? ` - ${formatBytes(total)}` : ''}`,
+      height: null,
+      estimatedBytes: total
+    }
+
+    this.evictExpired()
+    const probeId = this.createId()
+    this.probes.set(probeId, {
+      createdAt: this.now(),
+      requestedUrl,
+      referer: candidate.referer,
+      probe: video,
+      thumbnailUrl: null,
+      options: [option],
+      directExtension: extension
+    })
+    return this.toView(probeId, candidate.origin ?? 'detected', video, null, [option])
+  }
+
+  /**
+   * Checks every candidate and returns all that work, longest first. A page can hold several
+   * videos (a short embedded trailer next to the full movie), so the person must be able to
+   * choose; returning only the first hit would silently hide the one they want.
+   */
+  async probeAll(
+    candidates: readonly ProbeCandidate[],
+    options: { signal?: AbortSignal; titleHint?: string | null; durationHint?: number | null } = {}
+  ): Promise<ExtractorProbeView[]> {
+    const unique: ProbeCandidate[] = []
+    const seen = new Set<string>()
+    for (const candidate of candidates) {
+      const key = `${candidate.url}|${candidate.referer ?? ''}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      unique.push(candidate)
+    }
+
+    const views: Array<ExtractorProbeView | null> = new Array(unique.length).fill(null)
+    let best: Error | null = null
+    let next = 0
+    const worker = async (): Promise<void> => {
+      while (next < unique.length) {
+        const index = next++
+        const candidate = unique[index]
+        if (candidate === undefined) continue
+        try {
+          let direct: ExtractorProbeView | null = null
+          let directFailure: Error | null = null
+          if (candidate.origin === 'detected' && directExtensionOf(candidate.url) !== null) {
+            // A plain media file: VELO's own downloader handles it. The engine is only a fallback.
+            try {
+              direct = await this.probeDirect(candidate, {
+                signal: options.signal,
+                titleHint: options.titleHint ?? null,
+                durationHint: options.durationHint ?? null
+              })
+            } catch (directError) {
+              directFailure = directError instanceof Error ? directError : new Error(String(directError))
+              console.log(`[velo-extractor] direct check failed: ${directFailure.message}`)
+            }
+          }
+          if (direct !== null) {
+            views[index] = direct
+          } else {
+            try {
+              views[index] = await this.probe(candidate.url, {
+                signal: options.signal,
+                referer: candidate.referer,
+                origin: candidate.origin ?? 'link',
+                titleHint: options.titleHint ?? null,
+                durationHint: options.durationHint ?? null
+              })
+            } catch (engineError) {
+              // The direct check's reason (for example "HTTP 403") is clearer than a generic engine error.
+              throw directFailure ?? engineError
+            }
+          }
+          console.log(`[velo-extractor] ok (${candidate.origin ?? 'link'}): ${candidate.url.split('?')[0]} -> ${views[index]?.title} ${views[index]?.durationSeconds ?? '?'}s`)
+        } catch (error) {
+          const failure = error instanceof Error ? error : new Error(String(error))
+          console.log(`[velo-extractor] no (${candidate.origin ?? 'link'}): ${candidate.url.split('?')[0]} -> ${failure.message}`)
+          // A specific reason (private video, needs login...) beats the generic "nothing found".
+          if (best === null || (best.message === UNSUPPORTED_URL_MESSAGE && failure.message !== UNSUPPORTED_URL_MESSAGE)) {
+            best = failure
+          }
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, unique.length) }, () => worker()))
+
+    // The same video is often reachable twice (its watch page and its embed address). Keep the first.
+    const taken = new Set<string>()
+    const found = views.filter((view): view is ExtractorProbeView => {
+      if (view === null) return false
+      const key = `${view.kind}|${view.title}|${view.durationSeconds ?? ''}`
+      if (taken.has(key)) return false
+      taken.add(key)
+      return true
+    })
+    if (found.length === 0) throw best ?? new Error('Open a web page in this tab first.')
+
+    // Longest first, so the full movie comes before a trailer. Unknown lengths go last;
+    // ties keep the order the candidates were given in.
+    return found
+      .map((view, index) => ({ view, index }))
+      .sort((a, b) => (b.view.durationSeconds ?? -1) - (a.view.durationSeconds ?? -1) || a.index - b.index)
+      .map(({ view }) => view)
+  }
+
+  /** Builds queue-ready records for the chosen quality. The probe is consumed. */
+  createRecords(probeId: string, optionId: string): DownloadRecord[] {
+    this.evictExpired()
+    const stored = this.probes.get(probeId)
+    if (!stored) throw new Error('This link check has expired. Check the link again.')
+    const option = stored.options.find((candidate) => candidate.id === optionId)
+    if (!option) throw new Error('That quality is not available. Check the link again.')
+
+    const createdAt = this.now()
+    const container =
+      stored.directExtension ?? (option.kind === 'audio' ? (option.id === 'a-mp3' ? 'mp3' : 'm4a') : 'mp4')
+    const resolution = option.kind === 'video' && option.height !== null ? `${option.height}p` : null
+
+    const records: DownloadRecord[] = []
+    if (stored.probe.kind === 'video') {
+      const video = stored.probe
+      records.push(this.buildRecord({
+        sourceUrl: withReferer(video.webpageUrl ?? stored.requestedUrl, stored.referer),
+        title: video.title,
+        fallbackName: this.fallbackName(video.site, video.id),
+        container,
+        resolution,
+        totalBytes: option.estimatedBytes,
+        thumbnailUrl: stored.thumbnailUrl,
+        createdAt
+      }))
+    } else {
+      const playlist = stored.probe
+      playlist.entries.forEach((entry: PlaylistEntry, index) => {
+        records.push(this.buildRecord({
+          sourceUrl: withReferer(entry.url, stored.referer),
+          title: entry.title,
+          fallbackName: `${this.fallbackName(playlist.site, entry.id)} ${index + 1}`,
+          container,
+          resolution: null,
+          totalBytes: null,
+          thumbnailUrl: null,
+          // The list shows newest first, so give earlier playlist items a later timestamp.
+          createdAt: createdAt + (playlist.entries.length - index)
+        }))
+      })
+    }
+
+    this.probes.delete(probeId)
+    return records
+  }
+
+  private buildRecord(input: {
+    sourceUrl: string
+    title: string | null
+    fallbackName: string
+    container: string
+    resolution: string | null
+    totalBytes: number | null
+    thumbnailUrl: string | null
+    createdAt: number
+  }): DownloadRecord {
+    return {
+      id: this.createId(),
+      sourceUrl: input.sourceUrl,
+      fileName: sanitizeDownloadFileName(`${input.title ?? input.fallbackName}.${input.container}`),
+      filePath: null,
+      partialPath: null,
+      thumbnailUrl: input.thumbnailUrl,
+      resolution: input.resolution,
+      container: input.container,
+      totalBytes: input.totalBytes,
+      receivedBytes: 0,
+      etag: null,
+      lastModified: null,
+      acceptRanges: null,
+      status: 'queued',
+      errorMessage: null,
+      createdAt: input.createdAt,
+      updatedAt: input.createdAt,
+      completedAt: null
+    }
+  }
+
+  private fallbackName(site: string | null, id: string | null): string {
+    return [site ?? 'Video', id].filter((part): part is string => part !== null).join(' ')
+  }
+
+  private toView(
+    probeId: string,
+    origin: ProbeOrigin,
+    probe: NormalizedProbe,
+    thumbnailUrl: string | null,
+    options: ExtractorQualityOption[]
+  ): ExtractorProbeView {
+    if (probe.kind === 'video') {
+      return {
+        probeId,
+        origin,
+        kind: 'video',
+        title: probe.title,
+        site: probe.site,
+        uploader: probe.uploader,
+        durationSeconds: probe.durationSeconds,
+        thumbnailUrl,
+        entryCount: 1,
+        options: options.map((option) => ({ ...option }))
+      }
+    }
+    return {
+      probeId,
+      origin,
+      kind: 'playlist',
+      title: probe.title,
+      site: probe.site,
+      uploader: probe.uploader,
+      durationSeconds: null,
+      thumbnailUrl: null,
+      entryCount: probe.entries.length,
+      options: options.map((option) => ({ ...option }))
+    }
+  }
+
+  private async fetchThumbnail(candidates: readonly string[]): Promise<string | null> {
+    for (const url of candidates.slice(0, 2)) {
+      if (!url.startsWith('https://')) continue
+      try {
+        const response = await this.fetcher(url, {
+          signal: AbortSignal.timeout(THUMBNAIL_TIMEOUT_MS),
+          redirect: 'follow',
+          headers: { Accept: 'image/jpeg,image/png,image/webp' }
+        })
+        if (!response.ok) continue
+        const type = (response.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
+        if (!ALLOWED_THUMBNAIL_TYPES.has(type)) continue
+        const declared = Number(response.headers.get('content-length'))
+        if (Number.isFinite(declared) && declared > MAX_THUMBNAIL_BYTES) continue
+        const bytes = Buffer.from(await response.arrayBuffer())
+        if (bytes.byteLength === 0 || bytes.byteLength > MAX_THUMBNAIL_BYTES) continue
+        return `data:${type};base64,${bytes.toString('base64')}`
+      } catch {
+        // A missing thumbnail is cosmetic; try the next candidate.
+      }
+    }
+    return null
+  }
+
+  private readVersion(executable: string): Promise<string | null> {
+    if (this.versionPromise === null) {
+      this.versionPromise = (async () => {
+        try {
+          const result = await runProcess({
+            executable,
+            args: ['--version'],
+            env: extractorEnvironment(null),
+            signal: AbortSignal.timeout(15_000),
+            collectStdout: true
+          })
+          const version = result.stdout.trim().split(/\r?\n/)[0]?.trim() ?? ''
+          return result.exitCode === 0 && /^[\w.+-]{3,40}$/.test(version) ? version : null
+        } catch {
+          return null
+        }
+      })().then((version) => {
+        if (version === null) this.versionPromise = null
+        return version
+      })
+    }
+    return this.versionPromise
+  }
+
+  private evictExpired(): void {
+    const cutoff = this.now() - PROBE_TTL_MS
+    for (const [id, stored] of this.probes) {
+      if (stored.createdAt < cutoff) this.probes.delete(id)
+    }
+    while (this.probes.size >= MAX_STORED_PROBES) {
+      const oldest = this.probes.keys().next().value
+      if (oldest === undefined) break
+      this.probes.delete(oldest)
+    }
+  }
+}

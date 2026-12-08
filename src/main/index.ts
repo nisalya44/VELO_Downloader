@@ -1,5 +1,5 @@
 import { app, dialog, Menu, session } from 'electron'
-import { createBrowserSession } from './browser/browserSession'
+import { BROWSER_PARTITION, createBrowserSession } from './browser/browserSession'
 import { TabManager } from './browser/TabManager'
 import { MediaDetectionCoordinator } from './media/MediaDetectionCoordinator'
 import { Html5MediaDetector } from './media/Html5MediaDetector'
@@ -15,7 +15,15 @@ import { recoverInterruptedDownloads } from './downloads/DownloadRecovery'
 import { DownloadManager } from './downloads/DownloadManager.ts'
 import { DownloadFileManager } from './downloads/DownloadFileManager.ts'
 import { createHttpDownloadExecutor } from './downloads/HttpDownloadExecutor.ts'
+import { createFallbackFetch } from './downloads/fallbackFetch.ts'
+import { createFfmpegDownloadExecutor } from './downloads/FfmpegDownloadExecutor.ts'
+import { BrowserDownloadBroker, createBrowserDownloadExecutor } from './downloads/BrowserDownloadExecutor.ts'
 import { registerDownloadIpcHandlers } from './ipc/registerDownloadHandlers.ts'
+import { createExtractorDownloadExecutor } from './downloads/ExtractorDownloadExecutor.ts'
+import { createUniversalExecutor } from './downloads/createUniversalExecutor.ts'
+import { ExtractorService } from './extractor/ExtractorService.ts'
+import { resolveExtractor } from './extractor/binaries.ts'
+import { registerExtractorIpcHandlers } from './ipc/registerExtractorHandlers.ts'
 
 let appWindow: AppWindow | null = null
 let tabManager: TabManager | null = null
@@ -84,10 +92,40 @@ async function bootstrap(): Promise<void> {
   }
 
   const downloadFileManager = new DownloadFileManager(join(downloadDirectory, 'files'))
+
+  // Extraction engine (yt-dlp + FFmpeg). Binaries live in resources/bin (see scripts/fetch-binaries.mjs).
+  const binDir = app.isPackaged
+    ? join(process.resourcesPath, 'bin')
+    : join(app.getAppPath(), 'resources', 'bin')
+  const resolveTools = () => resolveExtractor({ binDir, electronExecPath: process.execPath })
+  const extractorCacheDir = join(app.getPath('userData'), 'extractor-cache')
+
+  // Plain fetch first. After a certificate error, or when a video server refuses it (HTTP 401/403),
+  // the same request is retried through the browser session, exactly as the page itself would make it.
+  const browserFetch = ((input, init) =>
+    session.fromPartition(BROWSER_PARTITION).fetch(input as string, init as RequestInit)) as typeof fetch
+  const robustFetch = createFallbackFetch(globalThis.fetch, browserFetch, { retryStatuses: [401, 403] })
+
+  // Browser-engine downloads: the last resort for a plain file whose server refuses VELO's downloader.
+  const browserDownloads = new BrowserDownloadBroker((url, headers) => {
+    session.fromPartition(BROWSER_PARTITION).downloadURL(url, { headers })
+  })
+
+  // Direct media files keep using the HTTP executor; YouTube, other sites and manifests use yt-dlp.
   const manager = new DownloadManager(
     repository,
-    createHttpDownloadExecutor({ fileManager: downloadFileManager })
+    createUniversalExecutor({
+      http: createHttpDownloadExecutor({ fileManager: downloadFileManager, fetch: robustFetch }),
+      browser: createBrowserDownloadExecutor({ fileManager: downloadFileManager, broker: browserDownloads }),
+      ffmpeg: createFfmpegDownloadExecutor({ fileManager: downloadFileManager, resolve: resolveTools }),
+      extractor: createExtractorDownloadExecutor({
+        fileManager: downloadFileManager,
+        resolve: resolveTools,
+        cacheDir: extractorCacheDir
+      })
+    })
   )
+  const extractorService = new ExtractorService({ resolve: resolveTools, cacheDir: extractorCacheDir, fetch: robustFetch })
   downloadManager = manager
   await manager.initialize()
 
@@ -95,6 +133,7 @@ async function bootstrap(): Promise<void> {
 
   const browserSession = createBrowserSession({
     onDownloadIntercepted: (info, webContentsId) => tabManager?.handleInterceptedDownload(info, webContentsId),
+    claimDownload: (item) => browserDownloads.claim(item),
     onMediaRequest: (candidate, webContentsId) => tabManager?.handleMediaRequest(candidate, webContentsId),
     onStreamingActivity: (activity, webContentsId) =>
       tabManager?.handleStreamingActivity(activity, webContentsId)
@@ -128,6 +167,7 @@ async function bootstrap(): Promise<void> {
   registerIpcHandlers(appWindow)
   registerBrowserHandlers(appWindow, tabManager)
   registerDownloadIpcHandlers(appWindow, manager, mediaDetection, downloadFileManager)
+  registerExtractorIpcHandlers(appWindow, tabManager, extractorService, manager)
   appWindow.open()
 }
 
@@ -206,6 +246,9 @@ if (!app.requestSingleInstanceLock()) {
       )
     })
   })
+  // Chromium prints harmless certificate-chain errors for some ad/tracker hosts. Hide them
+  // (errors only); certificate checking itself is unchanged.
+  app.commandLine.appendSwitch('log-level', '3')
   void app.whenReady().then(bootstrap).catch(async (error: unknown) => {
     console.error('[VELO] Application startup failed:', error)
 

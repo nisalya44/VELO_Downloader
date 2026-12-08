@@ -3,7 +3,7 @@ import type { MediaDetectionCoordinator } from '../media/MediaDetectionCoordinat
 import { sanitizeDownloadFileName } from './DownloadFileManager.ts'
 import type { DownloadRecord } from './DownloadTypes.ts'
 
-const DIRECT_MEDIA_EXTENSIONS = new Set([
+export const DIRECT_MEDIA_EXTENSIONS: ReadonlySet<string> = new Set([
   'mp4', 'm4v', 'mov', 'webm', 'ogv', 'avi',
   'mp3', 'm4a', 'aac', 'wav', 'oga', 'ogg', 'opus', 'flac'
 ])

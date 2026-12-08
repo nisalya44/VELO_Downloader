@@ -13,6 +13,8 @@ import {
   validateMediaContentType,
   validateMediaFilePrefix
 } from './MediaFileValidation.ts'
+import { splitReferer } from '../extractor/ytdlp.ts'
+import { withRefererFetch } from './fallbackFetch.ts'
 
 export interface HttpDownloadExecutorOptions {
   fileManager: DownloadFileManager
@@ -73,13 +75,17 @@ export function createHttpDownloadExecutor(options: HttpDownloadExecutorOptions)
   assertPositiveInteger(checkpointBytes, 'checkpointBytes')
   assertPositiveInteger(checkpointIntervalMs, 'checkpointIntervalMs')
 
-  return async (record, context) => executeDownload(
-    record,
-    context,
-    options.fileManager,
-    fetcher,
-    { maxRedirects, checkpointBytes, checkpointIntervalMs, now }
-  )
+  return async (record, context) => {
+    // A stored Referer (kept in the source URL's fragment) is sent with every request.
+    const { url, referer } = splitReferer(record.sourceUrl)
+    return executeDownload(
+      referer === null ? record : { ...record, sourceUrl: url },
+      context,
+      options.fileManager,
+      referer === null ? fetcher : withRefererFetch(fetcher, referer),
+      { maxRedirects, checkpointBytes, checkpointIntervalMs, now }
+    )
+  }
 }
 
 async function executeDownload(

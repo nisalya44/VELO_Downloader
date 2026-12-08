@@ -1,0 +1,304 @@
+diff --git a/package.json b/package.json
+index 176c7d7..0eadf93 100644
+--- a/package.json
++++ b/package.json
+@@ -15,7 +15,7 @@
+     "typecheck:node": "tsc -p tsconfig.node.json --noEmit --composite false",
+     "typecheck:web": "tsc -p tsconfig.web.json --noEmit --composite false",
+     "typecheck": "npm run typecheck:node && npm run typecheck:web",
+-    "test": "node --test src/main/browser/UrlPolicy.test.ts src/main/window/UiTrustPolicy.test.ts src/main/browser/browserRules.test.ts src/main/browser/rendererCrash.test.ts src/main/services/ShutdownCoordinator.test.ts tests/format.test.ts tests/downloads.test.ts tests/validation.test.ts tests/browserSchemas.test.ts tests/browserBridge.test.ts tests/browserStore.test.ts tests/uiStore.test.ts tests/tabPresentation.test.ts"
++    "test": "node --test src/main/browser/UrlPolicy.test.ts src/main/window/UiTrustPolicy.test.ts src/main/browser/browserRules.test.ts src/main/browser/favicon.test.ts src/main/browser/rendererCrash.test.ts src/main/services/ShutdownCoordinator.test.ts tests/format.test.ts tests/downloads.test.ts tests/validation.test.ts tests/browserSchemas.test.ts tests/browserBridge.test.ts tests/browserStore.test.ts tests/uiStore.test.ts tests/tabPresentation.test.ts"
+   },
+   "dependencies": {
+     "react": "^19.0.0",
+diff --git a/src/main/browser/TabManager.ts b/src/main/browser/TabManager.ts
+index b63b5e2..f589f33 100644
+--- a/src/main/browser/TabManager.ts
++++ b/src/main/browser/TabManager.ts
+@@ -6,6 +6,7 @@ import type { LayoutController } from '../window/LayoutController'
+ import type { InterceptedDownload } from './browserSession'
+ import { PopupThrottle, isAllowedFrameNavigation, nextActiveAfterClose } from './browserRules'
+ import { getRendererCrashTransition } from './rendererCrash'
++import { selectFaviconUrl } from './favicon'
+ import { resolveAddressInput } from './UrlPolicy'
+ 
+ /** What the TabManager needs from the application window. AppWindow implements this. */
+@@ -33,6 +34,7 @@ interface TabRecord {
+   view: WebContentsView | null
+   title: string
+   url: string
++  faviconUrl: string | null
+   loading: boolean
+   crashed: boolean
+   popupThrottle: PopupThrottle
+@@ -148,6 +150,7 @@ export class TabManager {
+     record.crashed = false
+     record.title = ''
+     record.url = resolved.url
++    record.faviconUrl = null
+     view.webContents.loadURL(resolved.url).catch(() => {
+       // Failures (offline, DNS, superseded navigation) are reported through did-fail-load.
+     })
+@@ -206,6 +209,7 @@ export class TabManager {
+       view: null,
+       title: '',
+       url: '',
++      faviconUrl: null,
+       loading: false,
+       crashed: false,
+       popupThrottle: new PopupThrottle()
+@@ -218,6 +222,7 @@ export class TabManager {
+       id: record.id,
+       title: this.titleFor(record),
+       url: record.url,
++      faviconUrl: record.faviconUrl,
+       hasPage: record.view !== null,
+       loading: record.loading,
+       canGoBack: contents?.navigationHistory.canGoBack() ?? false,
+@@ -276,6 +281,9 @@ export class TabManager {
+     }
+ 
+     contents.on('page-title-updated', (_event, title) => change(() => (record.title = title)))
++    contents.on('page-favicon-updated', (_event, favicons) =>
++      change(() => (record.faviconUrl = selectFaviconUrl(favicons)))
++    )
+     contents.on('did-start-loading', () => change(() => (record.loading = true)))
+     contents.on('did-stop-loading', () =>
+       change(() => {
+@@ -287,6 +295,7 @@ export class TabManager {
+       change(() => {
+         record.url = url
+         record.crashed = false
++        record.faviconUrl = null
+       })
+     )
+     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+diff --git a/src/main/browser/favicon.test.ts b/src/main/browser/favicon.test.ts
+new file mode 100644
+index 0000000..19d8599
+--- /dev/null
++++ b/src/main/browser/favicon.test.ts
+@@ -0,0 +1,47 @@
++import { test } from 'node:test'
++import assert from 'node:assert/strict'
++// @ts-ignore -- Node's built-in TypeScript loader needs the explicit .ts extension
++import { selectFaviconUrl } from './favicon.ts'
++
++test('selects an HTTPS favicon even when HTTP appears first', () => {
++  assert.equal(
++    selectFaviconUrl([
++      'http://example.com/favicon.ico',
++      'https://example.com/favicon.png'
++    ]),
++    'https://example.com/favicon.png'
++  )
++})
++
++test('uses HTTP only when no HTTPS favicon is available', () => {
++  assert.equal(
++    selectFaviconUrl(['http://example.com/favicon.ico']),
++    'http://example.com/favicon.ico'
++  )
++})
++
++test('skips unsupported schemes and malformed URLs', () => {
++  assert.equal(
++    selectFaviconUrl([
++      'javascript:alert(1)',
++      'file:///secret/icon.png',
++      'data:image/png;base64,AAAA',
++      'not-a-url',
++      'https://example.com/favicon.ico'
++    ]),
++    'https://example.com/favicon.ico'
++  )
++})
++
++test('rejects URLs containing embedded credentials', () => {
++  assert.equal(
++    selectFaviconUrl([
++      'https://user:password@example.com/favicon.ico'
++    ]),
++    null
++  )
++})
++
++test('returns null when no usable favicon is supplied', () => {
++  assert.equal(selectFaviconUrl([]), null)
++})
+\ No newline at end of file
+diff --git a/src/main/browser/favicon.ts b/src/main/browser/favicon.ts
+new file mode 100644
+index 0000000..93f0b41
+--- /dev/null
++++ b/src/main/browser/favicon.ts
+@@ -0,0 +1,30 @@
++const MAX_FAVICON_URL_LENGTH = 4096
++
++/**
++ * Selects a safe favicon URL supplied by Electron.
++ * HTTPS is preferred; HTTP is accepted as a fallback.
++ * Unsupported schemes and credential-bearing URLs are rejected.
++ */
++export function selectFaviconUrl(favicons: readonly string[]): string | null {
++  let httpFallback: string | null = null
++
++  for (const candidate of favicons) {
++    if (candidate.length === 0 || candidate.length > MAX_FAVICON_URL_LENGTH) continue
++
++    try {
++      const url = new URL(candidate)
++
++      if (url.username !== '' || url.password !== '') continue
++
++      if (url.protocol === 'https:') return url.href
++
++      if (url.protocol === 'http:' && httpFallback === null) {
++        httpFallback = url.href
++      }
++    } catch {
++      // Ignore malformed favicon URLs.
++    }
++  }
++
++  return httpFallback
++}
+\ No newline at end of file
+diff --git a/src/renderer/src/components/TabStrip.tsx b/src/renderer/src/components/TabStrip.tsx
+index 1f36b92..6e26c3a 100644
+--- a/src/renderer/src/components/TabStrip.tsx
++++ b/src/renderer/src/components/TabStrip.tsx
+@@ -1,4 +1,4 @@
+-import { useEffect, useRef } from 'react'
++import { useEffect, useRef, useState } from 'react'
+ import { MAX_TABS } from '@shared/browser'
+ import { useTabsStore } from '../stores/tabsStore'
+ import { useUiStore } from '../stores/uiStore'
+@@ -26,6 +26,30 @@ function focusTab(list: HTMLDivElement | null, id: string): void {
+   }
+ }
+ 
++function TabFavicon({ url }: { url: string | null }) {
++  const [failed, setFailed] = useState(false)
++
++  if (url === null || failed) {
++    return <GlobeIcon size={14} className="shrink-0" />
++  }
++
++  return (
++    <img
++      src={url}
++      alt=""
++      aria-hidden="true"
++      width={14}
++      height={14}
++      draggable={false}
++      loading="lazy"
++      decoding="async"
++      referrerPolicy="no-referrer"
++      onError={() => setFailed(true)}
++      className="h-[14px] w-[14px] shrink-0 rounded-[3px] object-contain"
++    />
++  )
++}
++
+ /**
+  * Tab strip. It only displays the tabs owned by the main process and sends commands back;
+  * the new state arrives as a snapshot through the browser bridge.
+@@ -179,7 +203,10 @@ export function TabStrip() {
+                   <path d="M21 12a9 9 0 0 0-9-9" />
+                 </svg>
+               ) : (
+-                <GlobeIcon size={14} className="shrink-0" />
++                <TabFavicon
++                  key={tab.faviconUrl ?? 'no-favicon'}
++                  url={tab.faviconUrl}
++                />
+               )}
+               <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+               <button
+diff --git a/src/shared/browser.ts b/src/shared/browser.ts
+index dc51367..3d9496c 100644
+--- a/src/shared/browser.ts
++++ b/src/shared/browser.ts
+@@ -10,6 +10,8 @@ export interface TabState {
+   title: string
+   /** Current address. Empty for a new tab that is still showing the VELO start page. */
+   url: string
++  /** Validated website favicon URL, or null when unavailable. */
++  faviconUrl: string | null
+   /** False while the tab shows the VELO start page (no website view exists yet). */
+   hasPage: boolean
+   loading: boolean
+diff --git a/tests/browserStore.test.ts b/tests/browserStore.test.ts
+index 276b094..bdf9db7 100644
+--- a/tests/browserStore.test.ts
++++ b/tests/browserStore.test.ts
+@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
+ import { findActiveTab, useTabsStore } from '../src/renderer/src/stores/tabsStore.ts'
+ 
+ function tab(id: string, title = 'New Tab', extra: Record<string, unknown> = {}) {
+-  return { id, title, url: '', hasPage: false, loading: false, canGoBack: false, canGoForward: false, crashed: false, ...extra }
++  return { id, title, url: '', faviconUrl: null, hasPage: false, loading: false, canGoBack: false, canGoForward: false, crashed: false, ...extra }
+ }
+ 
+ function reset(): void {
+@@ -37,6 +37,44 @@ test('applyState mirrors the snapshot exactly, with the main process\'s own ids'
+   assert.equal(state.activeTabId, id)
+ })
+ 
++test('applyState mirrors favicon URLs independently for each tab', () => {
++  reset()
++
++  useTabsStore.getState().applyState({
++    tabs: [
++      tab('youtube', 'YouTube', {
++        url: 'https://www.youtube.com/',
++        hasPage: true,
++        faviconUrl: 'https://www.youtube.com/favicon.ico'
++      }),
++      tab('example', 'Example Domain', {
++        url: 'https://example.com/',
++        hasPage: true
++      })
++    ],
++    activeTabId: 'youtube',
++    fullscreen: false
++  })
++
++  const tabs = useTabsStore.getState().tabs
++
++  assert.equal(tabs[0].faviconUrl, 'https://www.youtube.com/favicon.ico')
++  assert.equal(tabs[1].faviconUrl, null)
++
++  useTabsStore.getState().applyState({
++    tabs: [
++      tab('youtube', 'YouTube', {
++        url: 'https://www.youtube.com/',
++        hasPage: true
++      })
++    ],
++    activeTabId: 'youtube',
++    fullscreen: false
++  })
++
++  assert.equal(useTabsStore.getState().tabs[0].faviconUrl, null)
++})
++
+ test('applyState preserves renderer crash state for recovery UI', () => {
+   reset()
+   useTabsStore.getState().applyState({
+
+diff --git a/src/renderer/index.html b/src/renderer/index.html
+index 94565dc..5445b28 100644
+--- a/src/renderer/index.html
++++ b/src/renderer/index.html
+@@ -4,7 +4,7 @@
+     <meta charset="UTF-8" />
+     <meta
+       http-equiv="Content-Security-Policy"
+-      content="default-src 'self'; script-src __CSP_SCRIPT__; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src __CSP_CONNECT__; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
++      content="default-src 'self'; script-src __CSP_SCRIPT__; style-src 'self' 'unsafe-inline'; img-src 'self' data: http: https:; font-src 'self'; connect-src __CSP_CONNECT__; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+     />
+     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+     <title>VELO</title>

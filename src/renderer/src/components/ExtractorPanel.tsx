@@ -1,0 +1,290 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import type { ExtractorProbeView, ExtractorStatus } from '@shared/extractor'
+import { formatMediaDuration } from '../lib/mediaPresentation'
+import { useUiStore } from '../stores/uiStore'
+import { AlertIcon, DownloadIcon, SearchIcon } from './ui/Icons'
+import { Badge, fieldClass } from './ui/primitives'
+
+export type ExtractorSource =
+  | { kind: 'tab'; tabId: string; hasPage: boolean }
+  | { kind: 'url' }
+
+type Phase = 'idle' | 'checking' | 'ready' | 'adding'
+
+const ORIGIN_LABEL: Record<ExtractorProbeView['origin'], string> = {
+  detected: 'Video on this page',
+  embedded: 'Embedded player',
+  page: 'This page',
+  link: 'Link'
+}
+
+function errorText(error: unknown, fallback: string): string {
+  if (!(error instanceof Error)) return fallback
+  // Electron wraps IPC errors as "Error invoking remote method '...': Error: <message>".
+  const cleaned = error.message.replace(/^Error invoking remote method '[^']*':\s*(Error:\s*)?/, '').trim()
+  return cleaned === '' ? fallback : cleaned
+}
+
+/**
+ * Universal link downloader. Checks a page (YouTube and many other sites) or a pasted
+ * link with the extraction engine, then queues the chosen quality. The renderer only
+ * ever sees a title, thumbnail and quality list; the real URL stays in the main process.
+ */
+export function ExtractorPanel({ source }: { source: ExtractorSource }) {
+  const showNotice = useUiStore((state) => state.showNotice)
+  const [status, setStatus] = useState<ExtractorStatus | null>(null)
+  const [phase, setPhase] = useState<Phase>('idle')
+  const [link, setLink] = useState('')
+  const [results, setResults] = useState<ExtractorProbeView[]>([])
+  const [selectedProbe, setSelectedProbe] = useState('')
+  const [optionId, setOptionId] = useState('')
+  const [error, setError] = useState<string | null>(null)
+
+  const tabKey = source.kind === 'tab' ? source.tabId : null
+
+  useEffect(() => {
+    let cancelled = false
+    window.velo.extractor
+      .getStatus()
+      .then((next) => {
+        if (!cancelled) setStatus(next)
+      })
+      .catch(() => {
+        if (!cancelled) setStatus(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  // A different tab means a different page: drop any earlier result.
+  useEffect(() => {
+    setResults([])
+    setSelectedProbe('')
+    setError(null)
+    setPhase('idle')
+  }, [tabKey])
+
+  const choose = (view: ExtractorProbeView): void => {
+    setSelectedProbe(view.probeId)
+    setOptionId(view.options[0]?.id ?? '')
+  }
+
+  const check = useCallback(async (): Promise<void> => {
+    if (phase === 'checking' || phase === 'adding') return
+    setPhase('checking')
+    setError(null)
+    setResults([])
+    setSelectedProbe('')
+    try {
+      const found =
+        source.kind === 'tab'
+          ? await window.velo.extractor.probeTab(source.tabId)
+          : [await window.velo.extractor.probeUrl(link)]
+      setResults(found)
+      setSelectedProbe(found[0]?.probeId ?? '')
+      setOptionId(found[0]?.options[0]?.id ?? '')
+      setPhase('ready')
+    } catch (caught) {
+      setError(errorText(caught, 'This link could not be checked.'))
+      setPhase('idle')
+    }
+  }, [phase, source, link])
+
+  const add = async (): Promise<void> => {
+    if (view === null || optionId === '' || phase !== 'ready') return
+    setPhase('adding')
+    try {
+      const items = await window.velo.extractor.addFromProbe({ probeId: view.probeId, optionId })
+      // The chosen result is used up; the others stay available for another download.
+      const remaining = results.filter((entry) => entry.probeId !== view.probeId)
+      setResults(remaining)
+      setSelectedProbe(remaining[0]?.probeId ?? '')
+      setOptionId(remaining[0]?.options[0]?.id ?? '')
+      showNotice(
+        items.length === 1
+          ? `Added ${items[0]?.fileName ?? 'the video'} to the download queue.`
+          : `Added ${items.length} videos to the download queue.`
+      )
+      setLink('')
+      setPhase(remaining.length > 0 ? 'ready' : 'idle')
+    } catch (caught) {
+      setError(errorText(caught, 'This download could not be queued.'))
+      setPhase('ready')
+    }
+  }
+
+  const onSubmit = (event: FormEvent): void => {
+    event.preventDefault()
+    void check()
+  }
+
+  const busy = phase === 'checking' || phase === 'adding'
+  const engineMissing = status !== null && !status.available
+  const canCheck = source.kind === 'tab' ? source.hasPage : link.trim() !== ''
+  const view = results.find((entry) => entry.probeId === selectedProbe) ?? null
+  const selected = view?.options.find((option) => option.id === optionId) ?? null
+
+  return (
+    <div className="space-y-3">
+      {engineMissing ? (
+        <div className="flex gap-2.5 rounded-lg border border-velo-warning/40 bg-velo-warning/10 px-3 py-2.5 text-[11px] leading-relaxed text-velo-text">
+          <AlertIcon size={16} className="mt-0.5 shrink-0" />
+          <p>{status?.message}</p>
+        </div>
+      ) : status?.message ? (
+        <p className="text-[11px] leading-relaxed text-velo-muted">{status.message}</p>
+      ) : null}
+
+      {source.kind === 'url' ? (
+        <form onSubmit={onSubmit} className="flex gap-2">
+          <label className="flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg border border-velo-border bg-velo-card px-3 text-velo-muted transition-colors focus-within:border-velo-accent focus-within:text-velo-text">
+            <SearchIcon size={16} className="shrink-0" />
+            <input
+              type="text"
+              value={link}
+              spellCheck={false}
+              autoComplete="off"
+              placeholder="Paste a YouTube or other video link"
+              aria-label="Video link"
+              onChange={(event) => setLink(event.target.value)}
+              className="min-w-0 flex-1 bg-transparent text-sm text-velo-text outline-none select-text placeholder:text-velo-muted"
+            />
+          </label>
+          <button
+            type="submit"
+            disabled={busy || !canCheck || engineMissing}
+            className="app-no-drag inline-flex h-9 shrink-0 items-center rounded-lg border border-velo-accent/50 bg-velo-accent/10 px-4 text-sm font-medium text-velo-text transition-colors hover:bg-velo-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {phase === 'checking' ? 'Checking...' : 'Check link'}
+          </button>
+        </form>
+      ) : (
+        <button
+          type="button"
+          disabled={busy || !canCheck || engineMissing}
+          onClick={() => void check()}
+          className="app-no-drag inline-flex h-9 items-center rounded-lg border border-velo-accent/50 bg-velo-accent/10 px-3 text-xs font-medium text-velo-text transition-colors hover:bg-velo-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {phase === 'checking' ? 'Checking this page...' : 'Find downloads on this page'}
+        </button>
+      )}
+
+      {error !== null ? (
+        <p role="alert" className="text-[11px] leading-relaxed text-velo-danger">
+          {error}
+        </p>
+      ) : null}
+
+      {source.kind === 'tab' && results.length === 0 && phase === 'idle' ? (
+        <p className="text-[11px] leading-relaxed text-velo-muted">
+          For a movie or episode, start playing it first, then click the button. VELO can then see the real video, not just the trailer.
+        </p>
+      ) : null}
+
+      {results.length > 1 ? (
+        <div role="radiogroup" aria-label="Videos found" className="space-y-1.5">
+          <p className="text-[10px] tracking-wider text-velo-muted uppercase">{results.length} videos found - pick one</p>
+          {results.map((entry) => {
+            const active = entry.probeId === selectedProbe
+            return (
+              <button
+                key={entry.probeId}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                disabled={busy}
+                onClick={() => choose(entry)}
+                className={`app-no-drag flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-50 ${
+                  active ? 'border-velo-accent bg-velo-accent/10' : 'border-velo-border bg-velo-card hover:border-velo-accent/50'
+                }`}
+              >
+                <span className="min-w-0">
+                  <span className="line-clamp-1 block text-xs font-medium text-velo-text">{entry.title}</span>
+                  <span className="block truncate text-[11px] text-velo-muted">
+                    {ORIGIN_LABEL[entry.origin]}
+                    {entry.site ? ` - ${entry.site}` : ''}
+                  </span>
+                </span>
+                <span className="shrink-0 text-xs font-semibold text-velo-text">
+                  {entry.durationSeconds !== null ? formatMediaDuration(entry.durationSeconds) : 'Length unknown'}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+
+      {results.length > 0 && results.every((entry) => entry.origin === 'embedded') ? (
+        <p className="text-[11px] leading-relaxed text-velo-muted">
+          Only embedded players were found. If you wanted the full movie, press play on it, wait a few seconds, then click the button again.
+        </p>
+      ) : null}
+
+      {view !== null ? (
+        <article className="rounded-xl border border-velo-border bg-velo-card p-3" aria-live="polite">
+          <div className="flex gap-3">
+            {view.thumbnailUrl !== null && view.thumbnailUrl.startsWith('data:image/') ? (
+              <img
+                src={view.thumbnailUrl}
+                alt=""
+                className="h-16 w-28 shrink-0 rounded-lg border border-velo-border object-cover"
+              />
+            ) : null}
+            <div className="min-w-0 flex-1">
+              <h3 className="line-clamp-2 text-sm font-semibold text-velo-text">{view.title}</h3>
+              <p className="mt-1 truncate text-[11px] text-velo-muted">
+                {[view.site, view.uploader, view.durationSeconds !== null ? formatMediaDuration(view.durationSeconds) : null]
+                  .filter((part): part is string => part !== null)
+                  .join(' - ')}
+              </p>
+              {view.kind === 'playlist' ? (
+                <div className="mt-1.5">
+                  <Badge tone="accent">Playlist - {view.entryCount} videos</Badge>
+                </div>
+              ) : null}
+            </div>
+          </div>
+
+          <div className="mt-3 space-y-1.5">
+            <label htmlFor="extractor-quality" className="text-[10px] tracking-wider text-velo-muted uppercase">
+              Quality
+            </label>
+            <select
+              id="extractor-quality"
+              value={optionId}
+              disabled={busy}
+              onChange={(event) => setOptionId(event.target.value)}
+              className={`${fieldClass} w-full`}
+            >
+              {view.options.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                  {option.detail ? ` - ${option.detail}` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <button
+            type="button"
+            disabled={busy || selected === null}
+            onClick={() => void add()}
+            className="app-no-drag mt-3 inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-velo-accent/50 bg-velo-accent/10 px-3 text-xs font-medium text-velo-text transition-colors hover:bg-velo-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <DownloadIcon size={14} />
+            {phase === 'adding'
+              ? 'Adding...'
+              : view.kind === 'playlist'
+                ? `Download ${view.entryCount} videos`
+                : 'Download'}
+          </button>
+
+          <p className="mt-2 text-[11px] leading-relaxed text-velo-muted">
+            VELO downloads publicly available media only. It does not use your browser cookies or logins and never bypasses DRM.
+          </p>
+        </article>
+      ) : null}
+    </div>
+  )
+}

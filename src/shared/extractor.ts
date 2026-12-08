@@ -1,0 +1,66 @@
+import type { DownloadItemView } from './downloads'
+
+/**
+ * Contracts for the universal extraction engine (yt-dlp + FFmpeg).
+ * The renderer only ever sees sanitized, URL-free summaries. Source URLs stay
+ * in the main process and are referenced by a short-lived probe ID.
+ */
+
+export type ExtractorOptionKind = 'video' | 'audio'
+
+export interface ExtractorQualityOption {
+  /** Opaque ID such as "v-1080", "v-best", "a-m4a" or "a-mp3". */
+  id: string
+  kind: ExtractorOptionKind
+  label: string
+  /** Short secondary text such as "MP4 - about 120 MB". Null when nothing real is known. */
+  detail: string | null
+  height: number | null
+  estimatedBytes: number | null
+}
+
+/** Where a result came from: the video playing on the page, an embedded player, the page, or a typed link. */
+export type ExtractorOrigin = 'detected' | 'embedded' | 'page' | 'link'
+
+export interface ExtractorProbeView {
+  probeId: string
+  origin: ExtractorOrigin
+  kind: 'video' | 'playlist'
+  title: string
+  site: string | null
+  uploader: string | null
+  durationSeconds: number | null
+  /** A data: image URI (the UI's CSP only needs to trust embedded images), or null. */
+  thumbnailUrl: string | null
+  /** 1 for a single video; the number of queued-able videos for a playlist. */
+  entryCount: number
+  options: ExtractorQualityOption[]
+}
+
+export interface ExtractorStatus {
+  available: boolean
+  ytDlpVersion: string | null
+  ffmpegAvailable: boolean
+  /** Human label of the JavaScript runtime used for YouTube, or null when none was found. */
+  jsRuntime: string | null
+  /** Plain-language explanation when something is missing. */
+  message: string | null
+}
+
+export interface ExtractorAddRequest {
+  probeId: string
+  optionId: string
+}
+
+/** Restricted extraction surface exposed to the trusted VELO renderer. */
+export interface ExtractorApi {
+  getStatus(): Promise<ExtractorStatus>
+  /**
+   * Inspect the page currently open in a browser tab. The URL is read by the main process.
+   * Returns every video found (the playing video, embedded players, the page), longest first.
+   */
+  probeTab(tabId: string): Promise<ExtractorProbeView[]>
+  /** Inspect a link the person typed or pasted into the trusted VELO UI. */
+  probeUrl(url: string): Promise<ExtractorProbeView>
+  addFromProbe(input: ExtractorAddRequest): Promise<DownloadItemView[]>
+}
