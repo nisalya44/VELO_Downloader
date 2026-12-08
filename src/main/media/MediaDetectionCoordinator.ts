@@ -10,6 +10,30 @@ import type {
 
 const MAX_SOURCE_URL_LENGTH = 16_384
 const DEFAULT_MAX_CANDIDATES_PER_TAB = 100
+
+/** Query parameters that only select a chunk of the same file (Facebook, some CDNs). */
+const RANGE_QUERY_PARAMS = ['bytestart', 'byteend', 'range', 'rn', 'rbuf']
+
+/**
+ * The same file is often requested many times with different byte ranges. Those requests are one
+ * media file, so they are merged, and the stored address is the whole-file one (no range limits).
+ */
+export function normalizeMediaUrl(rawUrl: string): string {
+  if (!rawUrl.startsWith('http://') && !rawUrl.startsWith('https://')) return rawUrl
+  try {
+    const parsed = new URL(rawUrl)
+    let changed = false
+    for (const name of RANGE_QUERY_PARAMS) {
+      if (parsed.searchParams.has(name)) {
+        parsed.searchParams.delete(name)
+        changed = true
+      }
+    }
+    return changed ? parsed.href : rawUrl
+  } catch {
+    return rawUrl
+  }
+}
 const MAX_DIMENSION = 32_768
 // Only main-frame cross-document navigation invalidates candidates.
 export function isNewMainFrameDocumentNavigation(details: {
@@ -246,9 +270,11 @@ export class MediaDetectionCoordinator {
       protection
     }
 
+    const mediaUrl = normalizeMediaUrl(input.url)
+
     const existing = [...state.candidates.values()].find(
       ({ sourceUrl, frameId: existingFrameId }) =>
-        sourceUrl === input.url &&
+        sourceUrl === mediaUrl &&
         existingFrameId === frameId
     )
 
@@ -320,7 +346,7 @@ export class MediaDetectionCoordinator {
 
     state.candidates.set(id, {
       summary,
-      sourceUrl: input.url,
+      sourceUrl: mediaUrl,
       frameId
     })
 

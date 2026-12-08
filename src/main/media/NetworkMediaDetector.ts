@@ -38,6 +38,13 @@ const DIRECT_MEDIA_KINDS: Record<string, 'video' | 'audio'> = {
   flac: 'audio'
 }
 
+/** Short interface sounds a site plays itself (for example YouTube's search beeps). Not content. */
+function isInterfaceSound(parsed: URL): boolean {
+  const host = parsed.hostname.toLowerCase()
+  const isYoutubeSite = host === 'youtube.com' || host.endsWith('.youtube.com')
+  return isYoutubeSite && parsed.pathname.startsWith('/s/')
+}
+
 export interface NetworkMediaRequestDetails {
   url: unknown
   resourceType: unknown
@@ -143,6 +150,7 @@ export function parseNetworkMediaRequest(
 
   if (
     !kind ||
+    isInterfaceSound(parsed) ||
     !DIRECT_MEDIA_RESOURCE_TYPES.has(resourceType)
   ) {
     return null

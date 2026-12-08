@@ -18,7 +18,7 @@ export interface SettingsValues {
 }
 
 export const DEFAULT_SETTINGS: SettingsValues = {
-  homePage: 'https://duckduckgo.com/',
+  homePage: 'https://www.google.com/',
   defaultQuality: 'best',
   defaultFormat: 'mp4',
   maxConcurrentDownloads: 3,

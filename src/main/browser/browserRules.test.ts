@@ -1,7 +1,14 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 // @ts-ignore -- Node's built-in TypeScript loader needs the explicit .ts extension
-import { PopupThrottle, isAllowedFrameNavigation, nextActiveAfterClose } from './browserRules.ts'
+import {
+  PopupThrottle,
+  isAllowedFrameNavigation,
+  isSameSite,
+  nextActiveAfterClose,
+  shouldOpenPopupAsTab
+  // @ts-ignore -- Node's built-in TypeScript loader needs the explicit .ts extension
+} from './browserRules.ts'
 
 test('main frames: only plain http and https', () => {
   assert.equal(isAllowedFrameNavigation('https://example.com/a?b=1', true), true)
@@ -50,4 +57,21 @@ test('PopupThrottle allows a few popups then blocks until the window passes', ()
   assert.equal(throttle.allow(300), false)
   assert.equal(throttle.allow(999), false)
   assert.equal(throttle.allow(1000), true)
+})
+
+test('isSameSite compares registrable domains', () => {
+  assert.equal(isSameSite('https://cdn.example.com/a', 'https://www.example.com/'), true)
+  assert.equal(isSameSite('https://a.example.co.uk/', 'https://b.example.co.uk/'), true)
+  assert.equal(isSameSite('https://a.co.uk/', 'https://b.co.uk/'), false)
+  assert.equal(isSameSite('https://ads.net/', 'https://example.com/'), false)
+  assert.equal(isSameSite('not a url', 'https://example.com/'), false)
+})
+
+test('shouldOpenPopupAsTab only allows same-site pop-ups', () => {
+  const page = 'https://ww8.123moviesfree.net/movie/x/'
+  assert.equal(shouldOpenPopupAsTab('https://ww8.123moviesfree.net/other', page), true)
+  assert.equal(shouldOpenPopupAsTab('https://random-ads.example/x', page), false)
+  assert.equal(shouldOpenPopupAsTab('https://www.banggood.com/x', page), false)
+  assert.equal(shouldOpenPopupAsTab('https://undefined/abc', page), false)
+  assert.equal(shouldOpenPopupAsTab('javascript:alert(1)', page), false)
 })

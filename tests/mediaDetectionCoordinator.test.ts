@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import {
   isNewMainFrameDocumentNavigation,
   MediaDetectionCoordinator,
+  normalizeMediaUrl,
   type MediaCandidateInput
 } from '../src/main/media/MediaDetectionCoordinator.ts'
 
@@ -500,4 +501,15 @@ test('closing tabs and disposing the coordinator are safe and idempotent', () =>
 
   assert.equal(coordinator.getSnapshot('tab-b'), null)
   assert.equal(coordinator.registerTab('tab-c'), null)
+})
+test('the same file requested in different byte ranges is one candidate with a whole-file address', () => {
+  const coordinator = makeCoordinator()
+  coordinator.registerTab('tab-1')
+  const base = 'https://scontent.example/v/video.mp4?oh=abc&oe=1'
+  const first = coordinator.addCandidate('tab-1', 0, makeCandidate({ url: `${base}&bytestart=0&byteend=999`, source: 'network' }))
+  const second = coordinator.addCandidate('tab-1', 0, makeCandidate({ url: `${base}&bytestart=1000&byteend=1999`, source: 'network' }))
+  assert.equal(first?.candidates.length, 1)
+  assert.equal(second?.candidates.length, 1)
+  assert.equal(normalizeMediaUrl(`${base}&bytestart=5`), base)
+  assert.equal(normalizeMediaUrl('blob:https://example.com/abc'), 'blob:https://example.com/abc')
 })
