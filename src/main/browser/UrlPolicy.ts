@@ -10,7 +10,7 @@ export type AddressResolution =
   | { kind: 'search'; url: string }
   | { kind: 'blocked'; reason: string }
 
-export const DEFAULT_SEARCH_URL = 'https://duckduckgo.com/?q='
+export const DEFAULT_SEARCH_URL = 'https://www.google.com/search?q='
 
 const ALLOWED_PROTOCOLS: ReadonlySet<string> = new Set(['http:', 'https:'])
 const BLOCKED_SCHEME = /^(javascript|data|file|blob|about|chrome|vbscript|view-source|ftp|mailto|ws|wss):/i

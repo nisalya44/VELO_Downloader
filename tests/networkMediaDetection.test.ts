@@ -133,3 +133,10 @@ test('rejects oversized URLs', () => {
     null
   )
 })
+test('ignores YouTube interface sounds', () => {
+  assert.equal(
+    parseNetworkMediaRequest({ url: 'https://www.youtube.com/s/search/audio/open.mp3', resourceType: 'media' }),
+    null
+  )
+  assert.ok(parseNetworkMediaRequest({ url: 'https://cdn.example/song.mp3', resourceType: 'media' }))
+})

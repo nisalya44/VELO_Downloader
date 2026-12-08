@@ -5,8 +5,14 @@ import type { PageBounds } from '@shared/types'
 import type { MediaDetectionSnapshot } from '@shared/media'
 import type { LayoutController } from '../window/LayoutController'
 import type { InterceptedDownload } from './browserSession'
-import { PopupThrottle, isAllowedFrameNavigation, nextActiveAfterClose } from './browserRules'
+import {
+  PopupThrottle,
+  isAllowedFrameNavigation,
+  nextActiveAfterClose,
+  shouldOpenPopupAsTab
+} from './browserRules'
 import { getRendererCrashTransition } from './rendererCrash'
+import { PopupSink } from './PopupSink'
 import { selectFaviconUrl } from './favicon'
 import { getGoogleAuthenticationUrl, isGoogleAccountsHost } from './googleAuth'
 import { resolveAddressInput } from './UrlPolicy'
@@ -77,6 +83,7 @@ export class TabManager {
   private emitQueued = false
   private disposed = false
   private lastNoticeAt = 0
+  private readonly popupSink = new PopupSink()
 
   constructor(options: TabManagerOptions) {
     this.host = options.host
@@ -380,6 +387,7 @@ export class TabManager {
     if (this.disposed) return
     this.disposed = true
     this.unsubscribeLayout()
+    this.popupSink.disposeAll()
     if (this.fullscreenTabId !== null) {
       this.fullscreenTabId = null
       this.host.setFullScreen(false)
@@ -632,15 +640,21 @@ export class TabManager {
         return { action: 'deny' }
       }
 
-      if (isAllowedFrameNavigation(details.url, true)) {
-        if (record.popupThrottle.allow(Date.now())) {
-          this.newTab(details.url, { activate: details.disposition !== 'background-tab' })
-        } else {
-          this.notice('A page tried to open many tabs. The extra ones were blocked.')
-        }
+      if (!shouldOpenPopupAsTab(details.url, contents.getURL())) {
+        this.notice('Blocked a pop-up from another website.')
+        // Give the page an invisible, inert window so its ad script keeps working.
+        return this.popupSink.response()
+      }
+
+      if (record.popupThrottle.allow(Date.now())) {
+        this.newTab(details.url, { activate: details.disposition !== 'background-tab' })
+      } else {
+        this.notice('A page tried to open many tabs. The extra ones were blocked.')
       }
       return { action: 'deny' }
     })
+
+    contents.on('did-create-window', (win) => this.popupSink.adopt(win))
 
     contents.on('enter-html-full-screen', () => {
       if (!live()) return

@@ -25,6 +25,46 @@ export function isAllowedFrameNavigation(rawUrl: string, isMainFrame: boolean): 
   )
 }
 
+const MULTI_PART_SUFFIXES = new Set([
+  'co.uk', 'org.uk', 'ac.uk', 'gov.uk', 'com.au', 'net.au', 'org.au',
+  'co.jp', 'co.in', 'co.nz', 'co.za', 'com.br', 'com.lk', 'com.sg', 'com.my'
+])
+
+/** Rough "site" of a host: last two labels, or last three for suffixes like co.uk. */
+export function getSiteKey(host: string): string {
+  const labels = host.toLowerCase().replace(/\.$/, '').split('.')
+  if (labels.length <= 2) return labels.join('.')
+  const lastTwo = labels.slice(-2).join('.')
+  return MULTI_PART_SUFFIXES.has(lastTwo) ? labels.slice(-3).join('.') : lastTwo
+}
+
+/** True when both addresses belong to the same website (www.x.com and cdn.x.com match). */
+export function isSameSite(urlA: string, urlB: string): boolean {
+  try {
+    const a = new URL(urlA)
+    const b = new URL(urlB)
+    if (a.hostname === '' || b.hostname === '') return false
+    return getSiteKey(a.hostname) === getSiteKey(b.hostname)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether a page-requested pop-up may become a VELO tab. Pop-up ads open other websites, and
+ * ad scripts can fake Ctrl+click, so only same-site pop-ups are allowed. To open a link on
+ * another site, copy it into the address bar.
+ */
+export function shouldOpenPopupAsTab(popupUrl: string, pageUrl: string): boolean {
+  if (!isAllowedFrameNavigation(popupUrl, true)) return false
+  try {
+    if (new URL(popupUrl).hostname === 'undefined') return false
+  } catch {
+    return false
+  }
+  return isSameSite(popupUrl, pageUrl)
+}
+
 /** Which tab becomes active after one closes: the tab that took its place, else the one before it. */
 export function nextActiveAfterClose(ids: readonly string[], activeId: string, closedId: string): string | null {
   const remaining = ids.filter((id) => id !== closedId)

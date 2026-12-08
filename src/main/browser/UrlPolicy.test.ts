@@ -34,7 +34,7 @@ test('address bar: bare domains become https navigations', () => {
 test('address bar: free text becomes a search', () => {
   assert.deepEqual(resolveAddressInput('hello world'), {
     kind: 'search',
-    url: 'https://duckduckgo.com/?q=hello%20world'
+    url: 'https://www.google.com/search?q=hello%20world'
   })
   assert.equal(resolveAddressInput('cats').kind, 'search')
 })

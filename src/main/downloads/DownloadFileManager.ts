@@ -9,6 +9,7 @@ import {
   rm,
   unlink
 } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import * as path from 'node:path'
 
 export interface DownloadFilePaths {
@@ -224,7 +225,7 @@ export class DownloadFileManager {
   async prepareWorkDirectory(partialPath: string): Promise<string> {
     const root = await this.getRoot()
     const safePartial = this.validateManagedPath(root, partialPath, '.part')
-    const directory = `${safePartial}.work`
+    const directory = workDirectoryPath(root, safePartial)
 
     try {
       const info = await lstat(directory)
@@ -244,7 +245,7 @@ export class DownloadFileManager {
 
     const root = await this.getRoot()
     const safePartial = this.validateManagedPath(root, partialPath, '.part')
-    const directory = `${safePartial}.work`
+    const directory = workDirectoryPath(root, safePartial)
 
     try {
       const info = await lstat(directory)
@@ -330,6 +331,16 @@ export class DownloadFileManager {
       throw error
     }
   }
+}
+
+/**
+ * Scratch directory path for a job. The name is a short hash of the .part file name, never the
+ * title itself: yt-dlp writes long intermediate names inside it, and a title-based directory
+ * pushed the full path past the 260-character Windows limit ("unable to open for writing").
+ */
+function workDirectoryPath(root: string, safePartial: string): string {
+  const digest = createHash('sha1').update(path.basename(safePartial)).digest('hex').slice(0, 12)
+  return path.join(root, `${digest}.work`)
 }
 
 /** Sanitize an untrusted media filename into a safe single Windows-compatible filename. */
