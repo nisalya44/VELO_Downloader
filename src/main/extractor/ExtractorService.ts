@@ -18,6 +18,7 @@ import {
   type PlaylistEntry
 } from './extractorInfo.ts'
 import type { ProbeCandidate, ProbeOrigin } from './embeddedPlayers.ts'
+import { bestCover, thumbnailLabel, withCover, withThumbnailOnly } from './thumbnails.ts'
 import { mergeCaptions, withCaptions, type CaptionTrack, type PageCaption } from './captions.ts'
 import {
   buildProbeArguments,
@@ -452,7 +453,8 @@ export class ExtractorService {
     this.evictExpired()
     const stored = this.probes.get(probeId)
     if (!stored) throw new Error('This link check has expired. Check the link again.')
-    if (optionId === CAPTIONS_ONLY) return this.createCaptionRecords(probeId, stored, captionIds)
+    if (/^t-\d{1,2}$/.test(optionId)) return this.createThumbnailRecord(stored, optionId)
+    if (optionId === CAPTIONS_ONLY) return this.createCaptionRecords(stored, captionIds)
     const option = stored.options.find((candidate) => candidate.id === optionId)
     if (!option) throw new Error('That quality is not available. Check the link again.')
 
@@ -464,6 +466,7 @@ export class ExtractorService {
         : option.kind === 'audio' ? (option.id === 'a-mp3' ? 'mp3' : 'm4a') : 'mp4'
     const resolution = option.kind === 'video' && option.height !== null ? `${option.height}p` : null
 
+    const cover = stored.probe.kind === 'video' ? bestCover(stored.probe.thumbnails ?? []) : null
     const tracks = option.kind === 'video' ? this.captionsOf(stored.probe) : []
     const chosen = tracks.filter((_, index) => captionIds.includes(`c-${index}`))
 
@@ -471,7 +474,7 @@ export class ExtractorService {
     if (stored.probe.kind === 'video') {
       const video = stored.probe
       records.push(this.buildRecord({
-        sourceUrl: withCaptions(withReferer(video.webpageUrl ?? stored.requestedUrl, stored.referer), chosen),
+        sourceUrl: withCover(withCaptions(withReferer(video.webpageUrl ?? stored.requestedUrl, stored.referer), chosen), cover),
         title: video.title,
         fallbackName: this.fallbackName(video.site, video.id),
         container,
@@ -484,7 +487,10 @@ export class ExtractorService {
       const playlist = stored.probe
       playlist.entries.forEach((entry: PlaylistEntry, index) => {
         records.push(this.buildRecord({
-          sourceUrl: withCaptions(withReferer(entry.url, stored.referer), chosen),
+          sourceUrl: withCover(
+            withCaptions(withReferer(entry.url, stored.referer), chosen),
+            bestCover(entry.thumbnails ?? [])
+          ),
           title: entry.title,
           fallbackName: `${this.fallbackName(playlist.site, entry.id)} ${index + 1}`,
           container,
@@ -502,7 +508,7 @@ export class ExtractorService {
   }
 
   /** One small .srt download per chosen caption, and no video. */
-  private createCaptionRecords(probeId: string, stored: StoredProbe, captionIds: readonly string[]): DownloadRecord[] {
+  private createCaptionRecords(stored: StoredProbe, captionIds: readonly string[]): DownloadRecord[] {
     const tracks = this.captionsOf(stored.probe)
     const chosen = tracks.filter((_, index) => captionIds.includes(`c-${index}`))
     if (chosen.length === 0) throw new Error('Choose at least one caption first.')
@@ -533,13 +539,36 @@ export class ExtractorService {
         )
       }
     }
-    this.probes.delete(probeId)
     return records
   }
 
   private captionsOf(probe: NormalizedProbe): CaptionTrack[] {
     // A playlist is not inspected video by video, so only English can be asked for.
     return probe.kind === 'video' ? probe.captions ?? [] : [{ kind: 'site', lang: 'en', label: 'English (when available)' }]
+  }
+
+  private thumbnailChoices(probe: NormalizedProbe): Array<{ id: string; label: string }> {
+    return probe.kind === 'video' ? (probe.thumbnails ?? []).map((option, index) => ({ id: `t-${index}`, label: thumbnailLabel(option) })) : []
+  }
+
+  /** Saves one picture size alone. The check stays valid so the video can still be downloaded. */
+  private createThumbnailRecord(stored: StoredProbe, optionId: string): DownloadRecord[] {
+    const probe = stored.probe
+    const picture = probe.kind === 'video' ? probe.thumbnails?.[Number(optionId.slice(2))] : undefined
+    if (probe.kind !== 'video' || picture === undefined) throw new Error('That picture size is not available. Check the link again.')
+    const size = picture.width !== null && picture.height !== null ? ` (${picture.width}x${picture.height})` : ' (thumbnail)'
+    return [
+      this.buildRecord({
+        sourceUrl: withThumbnailOnly(withReferer(probe.webpageUrl ?? stored.requestedUrl, stored.referer), picture),
+        title: `${probe.title}${size}`,
+        fallbackName: this.fallbackName(probe.site, probe.id),
+        container: picture.format,
+        resolution: null,
+        totalBytes: null,
+        thumbnailUrl: stored.thumbnailUrl,
+        createdAt: this.now()
+      })
+    ]
   }
 
   private captionOptions(probe: NormalizedProbe): Array<{ id: string; label: string }> {
@@ -620,7 +649,8 @@ export class ExtractorService {
         thumbnailUrl,
         entryCount: 1,
         options: options.map((option) => ({ ...option })),
-        captions: this.captionOptions(probe)
+        captions: this.captionOptions(probe),
+        thumbnails: this.thumbnailChoices(probe)
       }
     }
     return {
@@ -633,8 +663,10 @@ export class ExtractorService {
       durationSeconds: null,
       thumbnailUrl: null,
       entryCount: probe.entries.length,
+      ...(probe.totalCount !== undefined ? { totalCount: probe.totalCount } : {}),
       options: options.map((option) => ({ ...option })),
-      captions: this.captionOptions(probe)
+      captions: this.captionOptions(probe),
+      thumbnails: []
     }
   }
 

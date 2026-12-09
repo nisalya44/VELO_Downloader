@@ -18,7 +18,7 @@ function errorText(error: unknown, fallback: string): string {
 }
 
 function sourceLabel(view: ExtractorProbeView): string {
-  if (view.kind === 'playlist') return `Playlist - ${view.entryCount} tracks`
+  if (view.kind === 'playlist') return `Playlist - ${view.entryCount}${view.totalCount !== undefined ? ` of ${view.totalCount}` : ''} tracks`
   if (view.options.some((option) => option.id === 'a-direct')) return 'Audio file'
   return view.origin === 'embedded' ? 'Sound from embedded video' : 'Sound from video'
 }
@@ -31,6 +31,7 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
   const showNotice = useUiStore((state) => state.showNotice)
   const [results, setResults] = useState<ExtractorProbeView[]>([])
   const [choices, setChoices] = useState<Record<string, string>>({})
+  const [pictures, setPictures] = useState<Record<string, string>>({})
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set())
   const [adding, setAdding] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
@@ -82,6 +83,21 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
   useEffect(() => {
     onCountChange(results.length)
   }, [results.length, onCountChange])
+
+  const addPicture = async (view: ExtractorProbeView): Promise<void> => {
+    const optionId = pictures[view.probeId] ?? view.thumbnails[0]?.id
+    if (optionId === undefined || adding !== null) return
+    setAdding(view.probeId)
+    setError(null)
+    try {
+      const items = await window.velo.extractor.addFromProbe({ probeId: view.probeId, optionId })
+      showNotice(`Added ${items[0]?.fileName ?? 'the thumbnail'} to the download queue.`)
+    } catch (caught) {
+      setError(errorText(caught, 'This thumbnail could not be queued.'))
+    } finally {
+      setAdding(null)
+    }
+  }
 
   const add = async (view: ExtractorProbeView): Promise<void> => {
     const optionId = choices[view.probeId] ?? view.options[0]?.id
@@ -167,6 +183,31 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
                 {done ? 'Added' : adding === view.probeId ? 'Adding...' : 'Download'}
               </button>
             </div>
+            {view.thumbnails.length > 0 && !done ? (
+              <div className="mt-2 flex flex-col gap-2 border-t border-velo-border pt-2">
+                <select
+                  aria-label={`Thumbnail size for ${view.title}`}
+                  value={pictures[view.probeId] ?? view.thumbnails[0]?.id ?? ''}
+                  disabled={adding !== null}
+                  onChange={(event) => setPictures((current) => ({ ...current, [view.probeId]: event.target.value }))}
+                  className={`${fieldClass} w-full`}
+                >
+                  {view.thumbnails.map((picture) => (
+                    <option key={picture.id} value={picture.id}>
+                      Thumbnail - {picture.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={adding !== null}
+                  onClick={() => void addPicture(view)}
+                  className="app-no-drag inline-flex h-9 w-full items-center justify-center rounded-lg border border-velo-border px-3 text-xs font-medium text-velo-text transition-colors hover:border-velo-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Download thumbnail only
+                </button>
+              </div>
+            ) : null}
           </article>
         )
       })}

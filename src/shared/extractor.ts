@@ -25,6 +25,12 @@ export interface ExtractorCaptionOption {
   label: string
 }
 
+export interface ExtractorThumbnailOption {
+  /** Opaque ID such as "t-0". */
+  id: string
+  label: string
+}
+
 /** Where a result came from: the video playing on the page, an embedded player, the page, or a typed link. */
 export type ExtractorOrigin = 'detected' | 'embedded' | 'page' | 'link'
 
@@ -40,9 +46,13 @@ export interface ExtractorProbeView {
   thumbnailUrl: string | null
   /** 1 for a single video; the number of queued-able videos for a playlist. */
   entryCount: number
+  /** Set when the playlist has more items than VELO lists. */
+  totalCount?: number
   options: ExtractorQualityOption[]
   /** Captions that can be saved with a video download. */
   captions: ExtractorCaptionOption[]
+  /** Picture sizes that can be saved alone, or empty when the site offers none. */
+  thumbnails: ExtractorThumbnailOption[]
 }
 
 export interface ExtractorStatus {

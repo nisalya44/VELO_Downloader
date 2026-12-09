@@ -40,6 +40,7 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
   const [optionId, setOptionId] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [captionIds, setCaptionIds] = useState<string[]>([])
+  const [thumbnailId, setThumbnailId] = useState('')
 
   const tabKey = source.kind === 'tab' ? source.tabId : null
 
@@ -69,6 +70,7 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
   // Caption choices belong to one result.
   useEffect(() => {
     setCaptionIds([])
+    setThumbnailId('')
   }, [selectedProbe])
 
   const choose = (view: ExtractorProbeView): void => {
@@ -97,15 +99,22 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
     }
   }, [phase, source, link])
 
-  const add = async (captionsOnly = false): Promise<void> => {
-    if (view === null || (optionId === '' && !captionsOnly) || phase !== 'ready') return
+  const add = async (mode: 'media' | 'captions' | 'thumbnail' = 'media'): Promise<void> => {
+    const captionsOnly = mode === 'captions'
+    if (view === null || (optionId === '' && mode === 'media') || phase !== 'ready') return
     setPhase('adding')
     try {
       const items = await window.velo.extractor.addFromProbe({
         probeId: view.probeId,
-        optionId: captionsOnly ? 's-only' : optionId,
+        optionId: captionsOnly ? 's-only' : mode === 'thumbnail' ? thumbnailId || view.thumbnails[0]?.id || '' : optionId,
         captionIds: captionsOnly || selected?.kind === 'video' ? captionIds : []
       })
+      if (mode !== 'media') {
+        // The video itself can still be downloaded from the same check.
+        showNotice(`Added ${items.length === 1 ? (items[0]?.fileName ?? 'the file') : `${items.length} files`} to the download queue.`)
+        setPhase('ready')
+        return
+      }
       // The chosen result is used up; the others stay available for another download.
       const remaining = results.filter((entry) => entry.probeId !== view.probeId)
       setResults(remaining)
@@ -250,7 +259,8 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
               </p>
               {view.kind === 'playlist' ? (
                 <div className="mt-1.5">
-                  <Badge tone="accent">Playlist - {view.entryCount} videos</Badge>
+                  <Badge tone="accent">Playlist - {view.entryCount}
+                    {view.totalCount !== undefined ? ` of ${view.totalCount}` : ''} videos</Badge>
                 </div>
               ) : null}
             </div>
@@ -322,13 +332,42 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
             <button
               type="button"
               disabled={busy || captionIds.length === 0}
-              onClick={() => void add(true)}
+              onClick={() => void add('captions')}
               className="app-no-drag mt-2 inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-velo-border px-3 text-xs font-medium text-velo-text transition-colors hover:border-velo-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {captionIds.length === 0
                 ? 'Tick captions to download them without the video'
                 : `Download ${captionIds.length} caption${captionIds.length === 1 ? '' : 's'} only (SRT)`}
             </button>
+          ) : null}
+
+          {view.thumbnails.length > 0 ? (
+            <div className="mt-3 space-y-1.5">
+              <label htmlFor="extractor-thumbnail" className="text-[10px] tracking-wider text-velo-muted uppercase">
+                Thumbnail picture
+              </label>
+              <select
+                id="extractor-thumbnail"
+                value={thumbnailId || view.thumbnails[0]?.id || ''}
+                disabled={busy}
+                onChange={(event) => setThumbnailId(event.target.value)}
+                className={`${fieldClass} w-full`}
+              >
+                {view.thumbnails.map((picture) => (
+                  <option key={picture.id} value={picture.id}>
+                    {picture.label}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void add('thumbnail')}
+                className="app-no-drag inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-velo-border px-3 text-xs font-medium text-velo-text transition-colors hover:border-velo-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                Download thumbnail only
+              </button>
+            </div>
           ) : null}
 
           <p className="mt-2 text-[11px] leading-relaxed text-velo-muted">
