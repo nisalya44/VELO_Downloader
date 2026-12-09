@@ -49,7 +49,22 @@ export function isStreamingManifest(sourceUrl: string): boolean {
 export function engineOrder(record: { sourceUrl: string; container: string | null }): Engine[] {
   if (usesDirectHttp(record)) return ['http', 'browser', 'yt-dlp', 'ffmpeg']
   if (isStreamingManifest(record.sourceUrl)) return ['yt-dlp', 'ffmpeg']
+  // Saving only the sound of a video file: FFmpeg can do that too if yt-dlp is refused.
+  if (isAudioContainer(record.container) && isMediaFileAddress(record.sourceUrl)) return ['yt-dlp', 'ffmpeg']
   return ['yt-dlp']
+}
+
+function isAudioContainer(container: string | null): boolean {
+  return container === 'm4a' || container === 'mp3'
+}
+
+function isMediaFileAddress(sourceUrl: string): boolean {
+  try {
+    const extension = /\.([A-Za-z0-9]+)$/.exec(new URL(sourceUrl).pathname)?.[1]?.toLowerCase()
+    return extension !== undefined && DIRECT_MEDIA_EXTENSIONS.has(extension)
+  } catch {
+    return false
+  }
 }
 
 /** True when the failure says "this engine cannot do it", so a different engine is worth a try. */

@@ -11,11 +11,14 @@ interface Notice {
 interface UiState {
   view: AppView
   detectionOpen: boolean
+  /** Which list the detection drawer shows. */
+  detectionMode: 'video' | 'audio'
   notice: Notice | null
   addressFocusRequest: number
   setView: (view: AppView) => void
   requestAddressFocus: () => void
   toggleDetection: () => void
+  toggleAudioDetection: () => void
   openDetection: () => void
   closeDetection: () => void
   showNotice: (text: string) => void
@@ -28,13 +31,26 @@ let noticeCounter = 0
 export const useUiStore = create<UiState>()((set) => ({
   view: 'browser',
   detectionOpen: false,
+  detectionMode: 'video',
   notice: null,
   addressFocusRequest: 0,
   setView: (view) => set({ view }),
   requestAddressFocus: () =>
     set((state) => ({ addressFocusRequest: state.addressFocusRequest + 1 })),
-  toggleDetection: () => set((state) => ({ view: 'browser', detectionOpen: !state.detectionOpen })),
-  openDetection: () => set({ view: 'browser', detectionOpen: true }),
+  // Each button closes the drawer only when its own list is showing; otherwise it switches to it.
+  toggleDetection: () =>
+    set((state) => ({
+      view: 'browser',
+      detectionOpen: !(state.detectionOpen && state.detectionMode === 'video'),
+      detectionMode: 'video'
+    })),
+  toggleAudioDetection: () =>
+    set((state) => ({
+      view: 'browser',
+      detectionOpen: !(state.detectionOpen && state.detectionMode === 'audio'),
+      detectionMode: 'audio'
+    })),
+  openDetection: () => set({ view: 'browser', detectionOpen: true, detectionMode: 'video' }),
   closeDetection: () => set({ detectionOpen: false }),
   showNotice: (text) => {
     noticeCounter += 1

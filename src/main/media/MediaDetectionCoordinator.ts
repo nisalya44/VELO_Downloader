@@ -505,11 +505,12 @@ export class MediaDetectionCoordinator {
     source: MediaDetectionSource
     container: string | null
     durationSeconds: number | null
+    kind: MediaKind
   }> {
     const state = this.activeState(tabId)
     if (!state) return []
 
-    const found: Array<{ url: string; source: MediaDetectionSource; container: string | null; durationSeconds: number | null }> = []
+    const found: ReturnType<MediaDetectionCoordinator['listHttpSourcesForMainProcess']> = []
     for (const { summary, sourceUrl } of state.candidates.values()) {
       if (summary.protection === 'drm-protected') continue
       if (!sourceUrl.startsWith('http://') && !sourceUrl.startsWith('https://')) continue
@@ -517,7 +518,8 @@ export class MediaDetectionCoordinator {
         url: sourceUrl,
         source: summary.source,
         container: summary.container,
-        durationSeconds: summary.durationSeconds
+        durationSeconds: summary.durationSeconds,
+        kind: summary.kind
       })
     }
     return found

@@ -20,7 +20,13 @@ export interface FfmpegExecutorOptions {
 
 const WORK_SUFFIX = '.ffwork'
 
-export function buildFfmpegArguments(input: { url: string; referer: string | null; output: string }): string[] {
+export function buildFfmpegArguments(input: {
+  url: string
+  referer: string | null
+  output: string
+  /** Set to save only the sound track, in this format. */
+  audio?: 'm4a' | 'mp3' | null
+}): string[] {
   const args = [
     '-hide_banner', '-nostdin', '-y', '-loglevel', 'info', '-nostats', '-progress', 'pipe:1',
     // Only network and in-stream protocols. A hostile playlist must not be able to read local files.
@@ -28,7 +34,11 @@ export function buildFfmpegArguments(input: { url: string; referer: string | nul
     '-user_agent', browserLikeUserAgent()
   ]
   if (input.referer !== null) args.push('-headers', `Referer: ${input.referer}\r\n`)
-  args.push('-i', input.url, '-c', 'copy', input.output)
+  args.push('-i', input.url)
+  if (input.audio === 'mp3') args.push('-vn', '-c:a', 'libmp3lame', '-q:a', '0')
+  else if (input.audio === 'm4a') args.push('-vn', '-c:a', 'aac', '-b:a', '192k')
+  else args.push('-c', 'copy')
+  args.push(input.output)
   return args
 }
 
@@ -41,7 +51,7 @@ function friendlyFfmpegError(tail: string): string {
 
 /**
  * Download engine that uses FFmpeg alone, for HLS/DASH streams and as a last resort for plain files.
- * It copies the streams without re-encoding. FFmpeg cannot resume, so a paused download restarts.
+ * Video is copied without re-encoding; audio-only jobs encode the sound track. FFmpeg cannot resume, so a paused download restarts.
  */
 export function createFfmpegDownloadExecutor(options: FfmpegExecutorOptions): DownloadExecutor {
   return (record, context) => execute(record, context, options)
@@ -54,7 +64,8 @@ async function execute(
 ): Promise<DownloadExecutionResult> {
   const tools = options.resolve()
   if (tools.ffmpegPath === null) throw new EngineSkipped('FFmpeg is not available.')
-  if (planFromRecord(record).mode === 'audio') throw new EngineSkipped('FFmpeg engine handles video only.')
+  const plan = planFromRecord(record)
+  const audio = plan.mode === 'audio' ? (plan.extension as 'm4a' | 'mp3') : null
   const { url, referer } = splitReferer(record.sourceUrl)
   const parsed = new URL(url)
   if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
@@ -71,7 +82,7 @@ async function execute(
   const workDir = `${paths.partialPath}${WORK_SUFFIX}`
   await rm(workDir, { recursive: true, force: true })
   await mkdir(workDir, { recursive: true })
-  const output = join(workDir, 'media.mp4')
+  const output = join(workDir, `media.${plan.extension}`)
   const cleanup = async (): Promise<void> => {
     await rm(workDir, { recursive: true, force: true }).catch(() => undefined)
   }
@@ -120,7 +131,7 @@ async function execute(
   try {
     result = await run({
       executable: tools.ffmpegPath,
-      args: buildFfmpegArguments({ url, referer, output }),
+      args: buildFfmpegArguments({ url, referer, output, audio }),
       env: { ...process.env },
       signal: context.signal,
       onStdoutLine: handleProgress,

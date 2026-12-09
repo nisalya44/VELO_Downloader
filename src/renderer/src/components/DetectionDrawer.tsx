@@ -7,6 +7,7 @@ import {
 import { useMediaStore } from '../stores/mediaStore'
 import { useTabsStore } from '../stores/tabsStore'
 import { useUiStore } from '../stores/uiStore'
+import { AudioDetectionPanel } from './AudioDetectionPanel'
 import { ExtractorPanel } from './ExtractorPanel'
 import { CloseIcon, FilmIcon, ShieldIcon } from './ui/Icons'
 import { Badge, IconButton } from './ui/primitives'
@@ -94,6 +95,8 @@ export function DetectionDrawer() {
   const close = useUiStore((state) => state.closeDetection)
   const showNotice = useUiStore((state) => state.showNotice)
   const [pendingDownloadId, setPendingDownloadId] = useState<string | null>(null)
+  const audioMode = useUiStore((state) => state.detectionMode === 'audio')
+  const [audioCount, setAudioCount] = useState(0)
 
   const activeTab = useTabsStore((state) =>
     state.tabs.find((tab) => tab.id === state.activeTabId) ?? null
@@ -129,7 +132,7 @@ export function DetectionDrawer() {
 
   return (
     <aside
-      aria-label="Media detection"
+      aria-label={audioMode ? 'Audio detection' : 'Media detection'}
       aria-hidden={!open}
       inert={!open}
       style={{ width: open ? 360 : 0 }}
@@ -141,11 +144,11 @@ export function DetectionDrawer() {
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-velo-border px-4">
           <div className="flex min-w-0 items-center gap-2">
             <h2 className="text-sm font-semibold text-velo-text">
-              Media detection
+              {audioMode ? 'Audio detection' : 'Media detection'}
             </h2>
 
             <Badge tone="accent">
-              {detectionCount} found
+              {audioMode ? audioCount : detectionCount} found
             </Badge>
           </div>
 
@@ -154,6 +157,14 @@ export function DetectionDrawer() {
           </IconButton>
         </div>
 
+        {audioMode ? (
+          <AudioDetectionPanel
+            open={open}
+            tab={activeTab}
+            onCountChange={setAudioCount}
+          />
+        ) : (
+          <>
         {/* Pinned area: its position never changes while new detections arrive. */}
         <div className="max-h-[50%] shrink-0 space-y-3 overflow-y-auto border-b border-velo-border p-4">
           <p className="truncate text-xs text-velo-muted">
@@ -329,6 +340,8 @@ export function DetectionDrawer() {
             </ul>
           </details>
         </div>
+          </>
+        )}
 
         <div className="flex shrink-0 items-start gap-2.5 border-t border-velo-border p-4 text-[11px] leading-relaxed text-velo-muted">
           <ShieldIcon size={16} className="mt-0.5 shrink-0" />

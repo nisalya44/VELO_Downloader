@@ -40,6 +40,7 @@ const downloads: DownloadsApi = {
 const extractor: ExtractorApi = {
   getStatus: () => ipcRenderer.invoke(IpcChannels.extractorGetStatus),
   probeTab: (tabId) => ipcRenderer.invoke(IpcChannels.extractorProbeTab, { tabId }),
+  probeTabAudio: (tabId) => ipcRenderer.invoke(IpcChannels.extractorProbeTabAudio, { tabId }),
   probeUrl: (url) => ipcRenderer.invoke(IpcChannels.extractorProbeUrl, { url }),
   addFromProbe: (input) =>
     ipcRenderer.invoke(IpcChannels.extractorAddFromProbe, {

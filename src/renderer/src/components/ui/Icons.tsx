@@ -115,6 +115,13 @@ export const FilmIcon = createIcon(
     <path d="m10 9 5 3-5 3z" />
   </>
 )
+export const MusicIcon = createIcon(
+  <>
+    <path d="M9 18V5l11-2v13" />
+    <circle cx="6" cy="18" r="3" />
+    <circle cx="17" cy="16" r="3" />
+  </>
+)
 export const PauseIcon = createIcon(
   <>
     <path d="M8 5v14" />
