@@ -200,8 +200,8 @@ async function bootstrap(): Promise<void> {
   registerIpcHandlers(appWindow)
   registerBrowserHandlers(appWindow, tabManager)
   registerDownloadIpcHandlers(appWindow, manager, mediaDetection, downloadFileManager)
-  registerExtractorIpcHandlers(appWindow, tabManager, extractorService, manager)
-  registerImageIpcHandlers(appWindow, tabManager, imageService, manager)
+  registerExtractorIpcHandlers(appWindow, tabManager, extractorService, manager, downloadFileManager)
+  registerImageIpcHandlers(appWindow, tabManager, imageService, manager, downloadFileManager)
   appWindow.open()
 }
 

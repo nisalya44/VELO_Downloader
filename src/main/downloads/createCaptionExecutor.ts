@@ -179,7 +179,7 @@ async function downloadCaptionOnly(
   const paths = await options.fileManager.prepare(record.fileName, {
     filePath: record.filePath,
     partialPath: record.partialPath
-  })
+  }, record.folder)
   const workDir = await options.fileManager.prepareWorkDirectory(paths.partialPath)
   try {
     await context.reportProgress({

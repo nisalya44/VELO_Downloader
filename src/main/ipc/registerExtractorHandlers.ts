@@ -10,6 +10,8 @@ import {
 import type { AppWindow } from '../window/AppWindow'
 import type { TabManager } from '../browser/TabManager'
 import type { DownloadManager } from '../downloads/DownloadManager.ts'
+import type { DownloadFileManager } from '../downloads/DownloadFileManager.ts'
+import { groupIntoFolder } from '../downloads/groupIntoFolder.ts'
 import {
   audioMediaCandidates,
   detectedMediaCandidates,
@@ -38,7 +40,8 @@ export function registerExtractorIpcHandlers(
   appWindow: AppWindow,
   tabs: TabManager,
   service: ExtractorService,
-  manager: DownloadManager
+  manager: DownloadManager,
+  fileManager: DownloadFileManager
 ): void {
   ipcMain.handle(IpcChannels.extractorGetStatus, async (event): Promise<ExtractorStatus> => {
     if (!isTrustedSender(appWindow, event)) throw new Error('Untrusted IPC sender')
@@ -124,7 +127,7 @@ export function registerExtractorIpcHandlers(
       parsed.data.embedThumbnail ?? true
     )
     // Playlist tracks (a YouTube Mix above all) are only listed, so their list pictures are fetched here.
-    const records = await service.fillPreviews(created)
+    const records = await groupIntoFolder(await service.fillPreviews(created), fileManager)
     const added: DownloadItemView[] = []
     for (const record of records) added.push(await manager.add(record))
     return added

@@ -102,7 +102,7 @@ async function executeDownload(
   const paths = await fileManager.prepare(record.fileName, {
     filePath: record.filePath,
     partialPath: record.partialPath
-  })
+  }, record.folder)
   const mediaSpecification = getMediaFileSpecification(record.fileName)
 
   let partialSize = await fileManager.getPartialSize(paths.partialPath)

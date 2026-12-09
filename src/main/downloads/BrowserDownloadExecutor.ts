@@ -92,7 +92,7 @@ async function execute(
   const paths = await options.fileManager.prepare(record.fileName, {
     filePath: record.filePath,
     partialPath: record.partialPath
-  })
+  }, record.folder)
   // The browser engine creates the file itself; start from an empty slot.
   await options.fileManager.removePartial(paths.partialPath)
   await context.reportProgress({

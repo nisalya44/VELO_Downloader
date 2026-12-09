@@ -108,3 +108,15 @@ test('playlist thumbnails: one picture per ticked track, by size rank', async ()
   // The check is kept, so the same playlist can still be downloaded afterwards.
   assert.equal(extractor.createRecords(view!.probeId, 'a-m4a').length, 3)
 })
+
+test('several downloads are grouped under the playlist name; a lone one is not', async () => {
+  const request = { url: 'https://www.youtube.com/watch?v=a&list=RDx', referer: null, origin: 'page' as const, playlist: true }
+  const queue = async (captions: string[], entries: string[]) => {
+    const service = mixService()
+    const [view] = await service.probeAll([request], { mode: 'audio' })
+    return service.createRecords(view!.probeId, 'a-m4a', captions, entries).map((record: { folder?: string }) => record.folder)
+  }
+  assert.deepEqual(await queue([], ['e-0', 'e-1']), ['My Mix', 'My Mix'])
+  assert.deepEqual(await queue([], ['e-0']), [undefined])
+  assert.deepEqual(await queue(['c-0'], ['e-0']), ['My Mix'])
+})

@@ -1,6 +1,6 @@
 ﻿import type { DatabaseSync } from 'node:sqlite'
 
-export const DOWNLOAD_DATABASE_VERSION = 2
+export const DOWNLOAD_DATABASE_VERSION = 3
 
 /**
  * Applies forward-only SQLite schema migrations.
@@ -75,6 +75,11 @@ export function migrateDownloadDatabase(database: DatabaseSync): void {
       // The separate steps of a download (video, captions, thumbnail) as a small JSON list.
       // Older rows simply have none, and their cards look the same as before.
       database.exec('ALTER TABLE downloads ADD COLUMN stages_json TEXT')
+    }
+
+    if (currentVersion < 3) {
+      // The group folder a download belongs to. Older rows have none and stay where they are.
+      database.exec('ALTER TABLE downloads ADD COLUMN folder_name TEXT')
     }
 
     database.exec(`PRAGMA user_version = ${DOWNLOAD_DATABASE_VERSION}`)

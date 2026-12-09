@@ -6,6 +6,8 @@ import { imageAddRequestSchema, imageScanTabSchema } from '@shared/schemas'
 import type { AppWindow } from '../window/AppWindow'
 import type { TabManager } from '../browser/TabManager'
 import type { DownloadManager } from '../downloads/DownloadManager.ts'
+import type { DownloadFileManager } from '../downloads/DownloadFileManager.ts'
+import { groupIntoFolder } from '../downloads/groupIntoFolder.ts'
 import type { ImageService } from '../images/ImageService.ts'
 
 function isTrustedSender(appWindow: AppWindow, event: IpcMainInvokeEvent): boolean {
@@ -20,7 +22,8 @@ export function registerImageIpcHandlers(
   appWindow: AppWindow,
   tabs: TabManager,
   service: ImageService,
-  manager: DownloadManager
+  manager: DownloadManager,
+  fileManager: DownloadFileManager
 ): void {
   ipcMain.handle(IpcChannels.imagesScanTab, async (event, payload: unknown): Promise<ImageScanView> => {
     if (!isTrustedSender(appWindow, event)) throw new Error('Untrusted IPC sender')
@@ -31,7 +34,7 @@ export function registerImageIpcHandlers(
     if (url === null) throw new Error('Open a web page in this tab first.')
 
     const raw = await tabs.getPageImagesForMainProcess(parsed.data.tabId)
-    return service.scan(url, raw)
+    return service.scan(url, raw, undefined, tabs.getPageTitleForMainProcess(parsed.data.tabId))
   })
 
   ipcMain.handle(IpcChannels.imagesAdd, async (event, payload: unknown): Promise<DownloadItemView[]> => {
@@ -39,7 +42,7 @@ export function registerImageIpcHandlers(
     const parsed = imageAddRequestSchema.safeParse(payload)
     if (!parsed.success) throw new Error('Invalid download request.')
 
-    const records = service.createRecords(parsed.data.scanId, parsed.data.picks)
+    const records = await groupIntoFolder(service.createRecords(parsed.data.scanId, parsed.data.picks), fileManager)
     const added: DownloadItemView[] = []
     for (const record of records) added.push(await manager.add(record))
     return added

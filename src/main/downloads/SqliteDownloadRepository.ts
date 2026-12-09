@@ -24,6 +24,7 @@ interface DownloadRow {
   status: DownloadStatus
   error_message: string | null
   stages_json: string | null
+  folder_name: string | null
   created_at: number
   updated_at: number
   completed_at: number | null
@@ -33,7 +34,7 @@ const COLUMNS = `
   id, source_url_encrypted, file_name, file_path, partial_path,
   thumbnail_url, resolution, container, total_bytes, received_bytes,
   etag, last_modified, accept_ranges, status, error_message, stages_json,
-  created_at, updated_at, completed_at
+  created_at, updated_at, completed_at, folder_name
 `
 
 function assertRecord(record: DownloadRecord): void {
@@ -97,6 +98,7 @@ function toRecord(row: DownloadRow, sourceUrl: string): DownloadRecord {
     status: row.status,
     errorMessage: row.error_message,
     ...(stages.length > 0 ? { stages } : {}),
+    ...(row.folder_name === null ? {} : { folder: row.folder_name }),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     completedAt: row.completed_at
@@ -205,7 +207,7 @@ export class SqliteDownloadRepository implements DownloadRepository {
       this.database.prepare(`
         INSERT INTO downloads (${COLUMNS})
         VALUES (
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
         ON CONFLICT(id) DO UPDATE SET
           source_url_encrypted = excluded.source_url_encrypted,
@@ -224,7 +226,8 @@ export class SqliteDownloadRepository implements DownloadRepository {
           error_message = excluded.error_message,
           stages_json = excluded.stages_json,
           updated_at = excluded.updated_at,
-          completed_at = excluded.completed_at
+          completed_at = excluded.completed_at,
+          folder_name = excluded.folder_name
       `).run(
         record.id,
         encryptedUrl,
@@ -244,7 +247,8 @@ export class SqliteDownloadRepository implements DownloadRepository {
         record.stages !== undefined && record.stages.length > 0 ? JSON.stringify(record.stages) : null,
         record.createdAt,
         record.updatedAt,
-        record.completedAt
+        record.completedAt,
+        record.folder ?? null
       )
     })
   }

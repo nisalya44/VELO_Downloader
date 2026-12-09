@@ -92,7 +92,7 @@ async function executeExtraction(
   let paths = await fileManager.prepare(record.fileName, {
     filePath: record.filePath,
     partialPath: record.partialPath
-  })
+  }, record.folder)
   // The scratch directory is named after the original .part path and is cleaned up by that name.
   const scratchOwner = paths.partialPath
   const workDir = await fileManager.prepareWorkDirectory(scratchOwner)
@@ -214,7 +214,7 @@ async function executeExtraction(
   if (producedExtension !== plan.extension && producedExtension !== extname(paths.filePath).slice(1).toLowerCase()) {
     const renamed = `${parse(paths.filePath).name}.${producedExtension}`
     await fileManager.removePartial(paths.partialPath)
-    const corrected = await fileManager.prepare(renamed)
+    const corrected = await fileManager.prepare(renamed, undefined, record.folder)
     await context.reportProgress({
       receivedBytes: produced.size,
       totalBytes: produced.size,
