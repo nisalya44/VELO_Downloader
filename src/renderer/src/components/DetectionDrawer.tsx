@@ -9,6 +9,7 @@ import { useTabsStore } from '../stores/tabsStore'
 import { useUiStore } from '../stores/uiStore'
 import { AudioDetectionPanel } from './AudioDetectionPanel'
 import { ExtractorPanel } from './ExtractorPanel'
+import { ImageDetectionPanel } from './ImageDetectionPanel'
 import { CloseIcon, FilmIcon, ShieldIcon } from './ui/Icons'
 import { Badge, IconButton } from './ui/primitives'
 import type {
@@ -97,6 +98,8 @@ export function DetectionDrawer() {
   const [pendingDownloadId, setPendingDownloadId] = useState<string | null>(null)
   const audioMode = useUiStore((state) => state.detectionMode === 'audio')
   const [audioCount, setAudioCount] = useState(0)
+  const imageMode = useUiStore((state) => state.detectionMode === 'image')
+  const [imageCount, setImageCount] = useState(0)
 
   const activeTab = useTabsStore((state) =>
     state.tabs.find((tab) => tab.id === state.activeTabId) ?? null
@@ -132,7 +135,7 @@ export function DetectionDrawer() {
 
   return (
     <aside
-      aria-label={audioMode ? 'Audio detection' : 'Media detection'}
+      aria-label={audioMode ? 'Audio detection' : imageMode ? 'Image detection' : 'Media detection'}
       aria-hidden={!open}
       inert={!open}
       style={{ width: open ? 360 : 0 }}
@@ -144,11 +147,11 @@ export function DetectionDrawer() {
         <div className="flex h-12 shrink-0 items-center justify-between border-b border-velo-border px-4">
           <div className="flex min-w-0 items-center gap-2">
             <h2 className="text-sm font-semibold text-velo-text">
-              {audioMode ? 'Audio detection' : 'Media detection'}
+              {audioMode ? 'Audio detection' : imageMode ? 'Image detection' : 'Media detection'}
             </h2>
 
             <Badge tone="accent">
-              {audioMode ? audioCount : detectionCount} found
+              {audioMode ? audioCount : imageMode ? imageCount : detectionCount} found
             </Badge>
           </div>
 
@@ -162,6 +165,12 @@ export function DetectionDrawer() {
             open={open}
             tab={activeTab}
             onCountChange={setAudioCount}
+          />
+        ) : imageMode ? (
+          <ImageDetectionPanel
+            open={open}
+            tab={activeTab}
+            onCountChange={setImageCount}
           />
         ) : (
           <>
@@ -347,8 +356,9 @@ export function DetectionDrawer() {
           <ShieldIcon size={16} className="mt-0.5 shrink-0" />
 
           <p>
-            HTML5 inspection does not verify protection status. VELO never
-            bypasses DRM, paywalls or login restrictions.
+            {imageMode
+              ? 'Only pictures the page itself shows or links are listed. VELO never uses your logins or bypasses paywalls and protection.'
+              : 'HTML5 inspection does not verify protection status. VELO never bypasses DRM, paywalls or login restrictions.'}
           </p>
         </div>
       </div>

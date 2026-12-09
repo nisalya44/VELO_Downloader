@@ -1,6 +1,7 @@
 import type { BrowserApi } from './browser'
 import type { DownloadsApi } from './downloads'
 import type { ExtractorApi } from './extractor'
+import type { ImagesApi } from './images'
 
 export interface AppInfo {
   name: string
@@ -39,4 +40,5 @@ export interface VeloApi {
   browser: BrowserApi
   downloads: DownloadsApi
   extractor: ExtractorApi
+  images: ImagesApi
 }
