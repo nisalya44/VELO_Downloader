@@ -21,6 +21,7 @@ import { BrowserDownloadBroker, createBrowserDownloadExecutor } from './download
 import { registerDownloadIpcHandlers } from './ipc/registerDownloadHandlers.ts'
 import { createExtractorDownloadExecutor } from './downloads/ExtractorDownloadExecutor.ts'
 import { createCaptionExecutor } from './downloads/createCaptionExecutor.ts'
+import { createCoverExecutor } from './downloads/createCoverExecutor.ts'
 import { createUniversalExecutor } from './downloads/createUniversalExecutor.ts'
 import { ExtractorService } from './extractor/ExtractorService.ts'
 import { resolveExtractor } from './extractor/binaries.ts'
@@ -116,7 +117,7 @@ async function bootstrap(): Promise<void> {
   // Captions are added after whichever engine saved the video.
   const manager = new DownloadManager(
     repository,
-    createCaptionExecutor(createUniversalExecutor({
+    createCoverExecutor(createCaptionExecutor(createUniversalExecutor({
       http: createHttpDownloadExecutor({ fileManager: downloadFileManager, fetch: robustFetch }),
       browser: createBrowserDownloadExecutor({ fileManager: downloadFileManager, broker: browserDownloads }),
       ffmpeg: createFfmpegDownloadExecutor({ fileManager: downloadFileManager, resolve: resolveTools }),
@@ -131,6 +132,11 @@ async function bootstrap(): Promise<void> {
       cacheDir: extractorCacheDir,
       fetch: robustFetch,
       log: (message) => console.log(`[velo-captions] ${message}`)
+    }), {
+      fileManager: downloadFileManager,
+      resolve: resolveTools,
+      fetch: robustFetch,
+      log: (message) => console.log(`[velo-cover] ${message}`)
     })
   )
   const extractorService = new ExtractorService({ resolve: resolveTools, cacheDir: extractorCacheDir, fetch: robustFetch })

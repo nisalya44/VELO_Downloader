@@ -1,5 +1,6 @@
 import type { ExtractorQualityOption } from '@shared/extractor'
 import { siteCaptions, type CaptionTrack } from './captions.ts'
+import { thumbnailOptions, type ThumbnailOption } from './thumbnails.ts'
 
 /**
  * Turns yt-dlp's "-J" JSON into a small, validated structure.
@@ -18,6 +19,7 @@ export interface PlaylistEntry {
   url: string
   title: string | null
   durationSeconds: number | null
+  thumbnails?: ThumbnailOption[]
 }
 
 export interface VideoProbe {
@@ -31,6 +33,8 @@ export interface VideoProbe {
   thumbnailCandidates: string[]
   formats: ProbeFormat[]
   captions?: CaptionTrack[]
+  /** Every picture size the site offers, largest first. */
+  thumbnails?: ThumbnailOption[]
 }
 
 export interface PlaylistProbe {
@@ -39,11 +43,13 @@ export interface PlaylistProbe {
   site: string | null
   uploader: string | null
   entries: PlaylistEntry[]
+  /** How many items the playlist really has, when more than we list. */
+  totalCount?: number
 }
 
 export type NormalizedProbe = VideoProbe | PlaylistProbe
 
-export const MAX_PLAYLIST_ENTRIES = 50
+export const MAX_PLAYLIST_ENTRIES = 200
 const MAX_HEIGHT_OPTIONS = 8
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -140,18 +146,21 @@ export function normalizeProbe(json: unknown, requestedUrl: string): NormalizedP
 
   if (raw._type === 'playlist' || Array.isArray(raw.entries)) {
     const entries: PlaylistEntry[] = []
+    let usable = 0
     for (const entry of Array.isArray(raw.entries) ? raw.entries : []) {
       const item = record(entry)
       if (item === null) continue
       const url = httpUrl(item.webpage_url) ?? httpUrl(item.url)
       if (url === null) continue
+      usable += 1
+      if (entries.length >= MAX_PLAYLIST_ENTRIES) continue
       entries.push({
         id: text(item.id),
         url,
         title: text(item.title),
-        durationSeconds: positive(item.duration)
+        durationSeconds: positive(item.duration),
+        thumbnails: thumbnailOptions(item)
       })
-      if (entries.length >= MAX_PLAYLIST_ENTRIES) break
     }
     if (entries.length === 0) throw new ProbeError('This playlist has no downloadable videos.')
     return {
@@ -159,7 +168,8 @@ export function normalizeProbe(json: unknown, requestedUrl: string): NormalizedP
       title: text(raw.title) ?? 'Playlist',
       site,
       uploader,
-      entries
+      entries,
+      ...(usable > entries.length ? { totalCount: usable } : {})
     }
   }
 
@@ -194,7 +204,8 @@ export function normalizeProbe(json: unknown, requestedUrl: string): NormalizedP
     durationSeconds: positive(raw.duration),
     thumbnailCandidates: normalizeThumbnails(raw),
     formats,
-    captions: siteCaptions(raw)
+    captions: siteCaptions(raw),
+    thumbnails: thumbnailOptions(raw)
   }
 }
 

@@ -284,10 +284,14 @@ test('plain video files without codecs are still offered', () => {
 })
 
 test('playlists are flattened and capped; live streams and empty pages are rejected', () => {
-  const entries = Array.from({ length: 80 }, (_, index) => ({ id: `v${index}`, title: `Video ${index}`, url: `https://example.test/watch?v=${index}` }))
+  const entries = Array.from({ length: 230 }, (_, index) => ({ id: `v${index}`, thumbnails: [{ url: `https://img.example.test/${index}.jpg`, width: 640, height: 360 }], title: `Video ${index}`, url: `https://example.test/watch?v=${index}` }))
   const playlist = normalizeProbe({ _type: 'playlist', title: 'List', entries: [...entries, { id: 'bad', url: 'ftp://nope' }] }, 'https://example.test/list')
   assert.equal(playlist.kind, 'playlist')
-  if (playlist.kind === 'playlist') assert.equal(playlist.entries.length, 50)
+  if (playlist.kind === 'playlist') {
+    assert.equal(playlist.entries.length, 200)
+    assert.equal(playlist.totalCount, 230)
+    assert.equal(playlist.entries[0]?.thumbnails?.[0]?.url, 'https://img.example.test/0.jpg')
+  }
 
   assert.throws(() => normalizeProbe({ _type: 'playlist', entries: [] }, 'https://example.test/l'), /no downloadable videos/)
   assert.throws(() => normalizeProbe({ is_live: true, formats: [{ vcodec: 'avc1', height: 720 }] }, 'https://example.test/l'), /Live streams/)
@@ -343,7 +347,7 @@ test('probe returns a URL-free view and createRecords builds queue-ready records
   assert.equal(video.fileName, 'A test video.mp4')
   assert.equal(video.resolution, '720p')
   assert.equal(video.container, 'mp4')
-  assert.equal(video.sourceUrl, 'https://www.youtube.com/watch?v=abc123')
+  assert.equal(video.sourceUrl, 'https://www.youtube.com/watch?v=abc123#velo_cover=https%3A%2F%2Fimg.test%2Fsmall.jpg')
   assert.equal(video.status, 'queued')
   assert.equal(video.totalBytes, 22_000_000)
   assert.equal(video.thumbnailUrl, 'data:image/jpeg;base64,AQID')
@@ -601,7 +605,7 @@ test('probeAll lists every working source, longest first, and prefers a specific
   assert.ok((views[0]?.durationSeconds ?? 0) > (views[1]?.durationSeconds ?? 0))
 
   const [record] = service.createRecords(views[0]?.probeId ?? '', 'v-best')
-  assert.match(record?.sourceUrl ?? '', /#velo_referer=https%3A%2F%2Fhost\.example%2Fmovie$/)
+  assert.match(record?.sourceUrl ?? '', /#velo_referer=https%3A%2F%2Fhost\.example%2Fmovie&velo_cover=https%3A%2F%2Fimg\.test%2Fsmall\.jpg$/)
 
   const failing = new ExtractorService({
     resolve: () => ({ ytDlpPath: '/fake/yt-dlp', ffmpegPath: null, jsRuntime: null }),
