@@ -101,3 +101,79 @@ test('captions only: the download is the .srt file and no video is fetched', asy
   assert.match(await readFile(result.filePath, 'utf8'), /Hi/)
   await rm(directory, { recursive: true, force: true })
 })
+
+function siteRecord(container: string) {
+  return {
+    sourceUrl: withCaptions('https://www.youtube.com/watch?v=abcdefghijk', [{ kind: 'site', lang: 'en', label: 'English' }]),
+    container,
+    resolution: null
+  }
+}
+
+function fakeContext() {
+  return { signal: new AbortController().signal, reportProgress: async () => {}, flushProgress: async () => {} }
+}
+
+test('an audio download gets its captions as an .srt file beside it', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'velo-cap-'))
+  const fileManager = new DownloadFileManager(directory)
+  const audio = join(await fileManager.getDirectory(), 'Song.m4a')
+  await writeFile(audio, 'audio')
+  const executor = createCaptionExecutor(async () => ({ filePath: audio, receivedBytes: 5, totalBytes: 5 }), {
+    fileManager,
+    resolve: () => ({ ytDlpPath: null, ffmpegPath: null, jsRuntime: null }),
+    cacheDir: directory,
+    fetch: (async () => new Response('1\n00:00:01,000 --> 00:00:02,000\nHi\n')) as typeof fetch
+  })
+  const sourceUrl = withCaptions('https://v.example/a.m4a', [
+    { kind: 'file', lang: 'en', label: 'English', url: 'https://v.example/a.srt', referer: null }
+  ])
+  const result = await executor({ sourceUrl, container: 'm4a', resolution: null } as never, fakeContext())
+  assert.equal(result.warning, null)
+  assert.match(await readFile(join(await fileManager.getDirectory(), 'Song.srt'), 'utf8'), /Hi/)
+  await rm(directory, { recursive: true, force: true })
+})
+
+test('caption requests go one at a time, and a 429 is retried after a longer pause', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'velo-cap-'))
+  const fileManager = new DownloadFileManager(directory)
+  const first = join(await fileManager.getDirectory(), 'First.m4a')
+  const second = join(await fileManager.getDirectory(), 'Second.m4a')
+  await writeFile(first, 'audio')
+  await writeFile(second, 'audio')
+  let active = 0
+  let maxActive = 0
+  let calls = 0
+  const sleeps: number[] = []
+  const executor = createCaptionExecutor(async (record: { fileName: string }) => ({ filePath: record.fileName === 'a' ? first : second, receivedBytes: 5, totalBytes: 5 }), {
+    fileManager,
+    resolve: () => ({ ytDlpPath: 'yt-dlp', ffmpegPath: null, jsRuntime: null }),
+    cacheDir: directory,
+    sleep: async (ms: number) => { sleeps.push(ms) },
+    run: (async (options: { args: string[] }) => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      calls += 1
+      const call = calls
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      active -= 1
+      // The first run is refused with HTTP 429; later runs succeed.
+      if (call === 1) {
+        return { exitCode: 0, signalCode: null, aborted: false, stdout: '', stderrTail: "ERROR: Unable to download video subtitles for 'en': HTTP Error 429: Too Many Requests" }
+      }
+      const dir = options.args[options.args.indexOf('-P') + 1] as string
+      await writeFile(join(dir, 'media.en.srt'), '1\n00:00:01,000 --> 00:00:02,000\nHi\n')
+      return { exitCode: 0, signalCode: null, aborted: false, stdout: '', stderrTail: '' }
+    }) as never
+  })
+  const [one, two] = await Promise.all([
+    executor({ ...siteRecord('m4a'), fileName: 'a' } as never, fakeContext()),
+    executor({ ...siteRecord('m4a'), fileName: 'b' } as never, fakeContext())
+  ])
+  assert.equal(maxActive, 1)
+  assert.ok(calls >= 3, `expected a retry, saw ${calls} runs`)
+  assert.ok(sleeps.some((ms) => ms >= 15_000), 'a long pause follows the 429')
+  assert.equal(one.warning, null)
+  assert.equal(two.warning, null)
+  await rm(directory, { recursive: true, force: true })
+})

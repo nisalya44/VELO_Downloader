@@ -1,15 +1,20 @@
-import { rename, stat, writeFile } from 'node:fs/promises'
+import { readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
 import { join, parse } from 'node:path'
 import type { DownloadExecutionContext, DownloadExecutionResult, DownloadExecutor } from './DownloadManager.ts'
 import type { DownloadFileManager } from './DownloadFileManager.ts'
 import type { DownloadRecord } from './DownloadTypes.ts'
 import type { ResolvedExtractor } from '../extractor/binaries.ts'
+import { buildThumbnailArguments, splitReferer } from '../extractor/ytdlp.ts'
+import { extractorEnvironment } from '../extractor/binaries.ts'
+import { DIRECT_MEDIA_EXTENSIONS } from './createMediaDownloadRecord.ts'
 import { imageFormatOf, MAX_THUMBNAIL_FILE_BYTES, readCover, readThumbnailOnly } from '../extractor/thumbnails.ts'
 import { runProcess, type RunProcessOptions, type RunProcessResult } from '../extractor/ytdlpProcess.ts'
 
 export interface CoverExecutorOptions {
   fileManager: DownloadFileManager
   resolve: () => ResolvedExtractor
+  /** Lets yt-dlp look the picture up when the page listed none. Without it that fallback is skipped. */
+  cacheDir?: string
   fetch?: typeof fetch
   /** Injectable for tests. */
   run?: (options: RunProcessOptions) => Promise<RunProcessResult>
@@ -43,15 +48,25 @@ export function createCoverExecutor(inner: DownloadExecutor, options: CoverExecu
       return downloadPictureOnly(record, only, context, options)
     }
     const result = await inner(record, context)
-    const cover = readCover(record.sourceUrl)
-    if (cover === null) return result
     const extension = parse(result.filePath).ext.toLowerCase()
     if (!AUDIO_EXTENSIONS.has(extension) && !VIDEO_EXTENSIONS.has(extension)) return result
+    // Audio taken from a playlist or from YouTube Music often has no picture listed on the page.
+    // The cover is then looked up from the video itself, so every file gets one the same way.
+    const cover = readCover(record.sourceUrl)
     try {
-      const size = await addCover(result.filePath, cover, context, options)
-      return { ...result, receivedBytes: size, totalBytes: size, published: true }
+      const added = await addCover(result.filePath, record, cover, context, options)
+      if (added === null) return result
+      return {
+        ...result,
+        receivedBytes: added.size,
+        totalBytes: added.size,
+        published: true,
+        ...(added.preview !== null && record.thumbnailUrl === null ? { thumbnailUrl: added.preview } : {})
+      }
     } catch (error) {
       options.log?.(`cover failed: ${error instanceof Error ? error.message : String(error)}`)
+      // Only worth a warning when the page did promise a picture.
+      if (cover === null) return result
       const note = 'The file was saved, but its thumbnail could not be added.'
       return { ...result, published: true, warning: result.warning ? `${result.warning} ${note}` : note }
     }
@@ -69,7 +84,20 @@ async function downloadPictureOnly(
     partialPath: record.partialPath
   })
   await context.reportProgress({ receivedBytes: 0, totalBytes: null, filePath: paths.filePath, partialPath: paths.partialPath })
-  const bytes = await fetchPicture(url, AbortSignal.any([context.signal, AbortSignal.timeout(COVER_TIMEOUT_MS)]), options)
+  const signal = AbortSignal.any([context.signal, AbortSignal.timeout(COVER_TIMEOUT_MS)])
+  // A YouTube video without a full-size picture still has a smaller one.
+  let bytes: Buffer | null = null
+  let failure: unknown = null
+  for (const candidate of [url, ...youtubePictureUrls(record.sourceUrl).filter((other) => other !== url)]) {
+    try {
+      bytes = await fetchPicture(candidate, signal, options)
+      break
+    } catch (error) {
+      failure ??= error
+      if (signal.aborted) throw error
+    }
+  }
+  if (bytes === null) throw failure instanceof Error ? failure : new Error('The picture could not be downloaded.')
   await writeFile(paths.partialPath, bytes)
   const finalPath = await options.fileManager.finalize(paths.partialPath, paths.filePath)
   return { filePath: finalPath, partialPath: null, receivedBytes: bytes.length, totalBytes: bytes.length }
@@ -89,20 +117,141 @@ export function buildCoverArguments(input: { media: string; cover: string; outpu
   return args
 }
 
+/** YouTube serves a picture for every video from its own image host, with no request to the site itself. */
+function youtubePictureUrls(sourceUrl: string): string[] {
+  try {
+    const url = new URL(splitReferer(sourceUrl).url)
+    const host = url.hostname.toLowerCase()
+    if (!['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'].includes(host)) return []
+    const id = url.searchParams.get('v')
+    if (id === null || !/^[\w-]{11}$/.test(id)) return []
+    return [`https://i.ytimg.com/vi/${id}/maxresdefault.jpg`, `https://i.ytimg.com/vi/${id}/hqdefault.jpg`]
+  } catch {
+    return []
+  }
+}
+
+function canAskExtractor(sourceUrl: string): boolean {
+  try {
+    const pathname = new URL(splitReferer(sourceUrl).url).pathname
+    if (/\.(m3u8|mpd)$/i.test(pathname)) return false
+    const extension = /\.([A-Za-z0-9]+)$/.exec(pathname)?.[1]?.toLowerCase()
+    // A plain media file has no page to ask about.
+    return extension === undefined || !DIRECT_MEDIA_EXTENSIONS.has(extension)
+  } catch {
+    return false
+  }
+}
+
+/** Finds the picture for a finished file: the page's own, YouTube's, then whatever yt-dlp reports. */
+async function findPicture(
+  record: Readonly<DownloadRecord>,
+  coverUrl: string | null,
+  workDir: string,
+  signal: AbortSignal,
+  options: CoverExecutorOptions
+): Promise<Buffer | null> {
+  const attempts = [...(coverUrl === null ? [] : [coverUrl]), ...youtubePictureUrls(record.sourceUrl)]
+  for (const url of attempts) {
+    try {
+      return await fetchPicture(url, signal, options)
+    } catch (error) {
+      if (signal.aborted) throw error
+    }
+  }
+  const tools = options.resolve()
+  if (tools.ytDlpPath === null || options.cacheDir === undefined || !canAskExtractor(record.sourceUrl)) return null
+  const source = splitReferer(record.sourceUrl)
+  const run = options.run ?? runProcess
+  try {
+    const outcome = await run({
+      executable: tools.ytDlpPath,
+      args: buildThumbnailArguments({
+        url: source.url,
+        referer: source.referer,
+        workDir,
+        cacheDir: options.cacheDir,
+        jsRuntime: tools.jsRuntime,
+        ffmpegPath: tools.ffmpegPath
+      }),
+      env: extractorEnvironment(tools.jsRuntime),
+      signal
+    })
+    if (outcome.exitCode !== 0) options.log?.(`yt-dlp thumbnail: ${outcome.stderrTail.slice(-200)}`)
+    const name = (await readdir(workDir)).find((entry) => /^media\.(jpg|jpeg|png|webp)$/i.test(entry))
+    if (name === undefined) return null
+    const bytes = await readFile(join(workDir, name))
+    return bytes.length > 0 && bytes.length <= MAX_THUMBNAIL_FILE_BYTES && imageFormatOf(bytes) !== null ? bytes : null
+  } catch (error) {
+    if (signal.aborted) throw error
+    return null
+  }
+}
+
+/** A small embedded picture for the download list (the app only draws data: images). */
+async function makePreview(
+  bytes: Buffer,
+  workDir: string,
+  ffmpeg: string | null,
+  signal: AbortSignal,
+  options: CoverExecutorOptions
+): Promise<string | null> {
+  const MAX_PREVIEW_BYTES = 120 * 1024
+  try {
+    if (ffmpeg !== null) {
+      const source = join(workDir, 'preview-source')
+      const target = join(workDir, 'preview.jpg')
+      await writeFile(source, bytes)
+      const run = options.run ?? runProcess
+      const outcome = await run({
+        executable: ffmpeg,
+        args: [
+          '-hide_banner', '-nostdin', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file',
+          '-i', source, '-frames:v', '1', '-vf', 'scale=320:-2', '-q:v', '5', target
+        ],
+        env: { ...process.env },
+        signal
+      })
+      if (outcome.exitCode === 0) {
+            const small = await readFile(target)
+        if (small.length > 0 && small.length <= MAX_PREVIEW_BYTES) return `data:image/jpeg;base64,${small.toString('base64')}`
+      }
+    }
+    // Without FFmpeg a small original is still fine as it is.
+    const type = imageFormatOf(bytes)
+    if (type !== null && bytes.length <= MAX_PREVIEW_BYTES) {
+      return `data:image/${type === 'jpg' ? 'jpeg' : type};base64,${bytes.toString('base64')}`
+    }
+  } catch (error) {
+    if (signal.aborted) throw error
+  }
+  return null
+}
+
 async function addCover(
   media: string,
-  coverUrl: string,
+  record: Readonly<DownloadRecord>,
+  coverUrl: string | null,
   context: DownloadExecutionContext,
   options: CoverExecutorOptions
-): Promise<number> {
-  const ffmpeg = options.resolve().ffmpegPath
-  if (ffmpeg === null) throw new Error('FFmpeg is not available')
+): Promise<{ size: number; preview: string | null } | null> {
+  const tools = options.resolve()
+  const ffmpeg = tools.ffmpegPath
+  if (ffmpeg === null) {
+    if (coverUrl === null) return null
+    throw new Error('FFmpeg is not available')
+  }
   const signal = AbortSignal.any([context.signal, AbortSignal.timeout(COVER_TIMEOUT_MS)])
   const scratchOwner = `${media}.part`
   const workDir = await options.fileManager.prepareWorkDirectory(scratchOwner)
   const run = options.run ?? runProcess
   try {
-    const bytes = await fetchPicture(coverUrl, signal, options)
+    const bytes = await findPicture(record, coverUrl, workDir, signal, options)
+    if (bytes === null) {
+      if (coverUrl === null) return null
+      throw new Error('no picture could be fetched')
+    }
+    const preview = await makePreview(bytes, workDir, ffmpeg, signal, options)
     let cover = join(workDir, 'cover.jpg')
     if (imageFormatOf(bytes) === 'jpg') await writeFile(cover, bytes)
     else {
@@ -115,8 +264,7 @@ async function addCover(
         env: { ...process.env },
         signal
       })
-      if (converted.exitCode !== 0) cover = ''
-      if (cover === '') throw new Error('could not convert the picture')
+      if (converted.exitCode !== 0) throw new Error('could not convert the picture')
     }
     const extension = parse(media).ext.toLowerCase()
     const output = join(workDir, `with-cover${extension}`)
@@ -131,7 +279,7 @@ async function addCover(
     if (size === 0) throw new Error('empty result')
     // The original is replaced only after FFmpeg has produced a complete file.
     await rename(output, media)
-    return size
+    return { size, preview }
   } finally {
     await options.fileManager.removeWorkDirectory(scratchOwner).catch(() => undefined)
   }

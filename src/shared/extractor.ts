@@ -25,6 +25,13 @@ export interface ExtractorCaptionOption {
   label: string
 }
 
+export interface ExtractorPlaylistEntry {
+  /** Opaque ID such as "e-0". */
+  id: string
+  title: string
+  durationSeconds: number | null
+}
+
 export interface ExtractorThumbnailOption {
   /** Opaque ID such as "t-0". */
   id: string
@@ -53,6 +60,8 @@ export interface ExtractorProbeView {
   captions: ExtractorCaptionOption[]
   /** Picture sizes that can be saved alone, or empty when the site offers none. */
   thumbnails: ExtractorThumbnailOption[]
+  /** The tracks of a playlist, so each can be picked. Empty for a single video. */
+  entries: ExtractorPlaylistEntry[]
 }
 
 export interface ExtractorStatus {
@@ -70,6 +79,8 @@ export interface ExtractorAddRequest {
   optionId: string
   /** Captions to save beside the video. Ignored for audio downloads. */
   captionIds?: string[]
+  /** For a playlist: only these tracks. Leave out to take every track. */
+  entryIds?: string[]
 }
 
 /** Restricted extraction surface exposed to the trusted VELO renderer. */

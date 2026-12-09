@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ExtractorProbeView } from '@shared/extractor'
 import { formatMediaDuration } from '../lib/mediaPresentation'
 import { useUiStore } from '../stores/uiStore'
+import { PlaylistPicker } from './PlaylistPicker'
 import { CheckIcon, DownloadIcon } from './ui/Icons'
 import { fieldClass } from './ui/primitives'
 
@@ -32,6 +33,9 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
   const [results, setResults] = useState<ExtractorProbeView[]>([])
   const [choices, setChoices] = useState<Record<string, string>>({})
   const [pictures, setPictures] = useState<Record<string, string>>({})
+  const [captionPicks, setCaptionPicks] = useState<Record<string, string[]>>({})
+  /** Ticked playlist tracks per result. Missing means every track. */
+  const [trackPicks, setTrackPicks] = useState<Record<string, string[]>>({})
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set())
   const [adding, setAdding] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
@@ -49,6 +53,8 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
     latestScan.current += 1
     setResults([])
     setChoices({})
+    setCaptionPicks({})
+    setTrackPicks({})
     setAdded(new Set())
     setError(null)
     setScanning(false)
@@ -87,11 +93,24 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
   const addPicture = async (view: ExtractorProbeView): Promise<void> => {
     const optionId = pictures[view.probeId] ?? view.thumbnails[0]?.id
     if (optionId === undefined || adding !== null) return
+    const tracks = trackPicks[view.probeId] ?? view.entries.map((entry) => entry.id)
+    if (view.kind === 'playlist' && tracks.length === 0) {
+      setError('Tick at least one track first.')
+      return
+    }
     setAdding(view.probeId)
     setError(null)
     try {
-      const items = await window.velo.extractor.addFromProbe({ probeId: view.probeId, optionId })
-      showNotice(`Added ${items[0]?.fileName ?? 'the thumbnail'} to the download queue.`)
+      const items = await window.velo.extractor.addFromProbe({
+        probeId: view.probeId,
+        optionId,
+        ...(view.kind === 'playlist' ? { entryIds: tracks } : {})
+      })
+      showNotice(
+        items.length === 1
+          ? `Added ${items[0]?.fileName ?? 'the thumbnail'} to the download queue.`
+          : `Added ${items.length} thumbnails to the download queue.`
+      )
     } catch (caught) {
       setError(errorText(caught, 'This thumbnail could not be queued.'))
     } finally {
@@ -102,10 +121,20 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
   const add = async (view: ExtractorProbeView): Promise<void> => {
     const optionId = choices[view.probeId] ?? view.options[0]?.id
     if (optionId === undefined || adding !== null) return
+    const tracks = trackPicks[view.probeId] ?? view.entries.map((entry) => entry.id)
+    if (view.kind === 'playlist' && tracks.length === 0) {
+      setError('Tick at least one track first.')
+      return
+    }
     setAdding(view.probeId)
     setError(null)
     try {
-      const items = await window.velo.extractor.addFromProbe({ probeId: view.probeId, optionId })
+      const items = await window.velo.extractor.addFromProbe({
+        probeId: view.probeId,
+        optionId,
+        captionIds: captionPicks[view.probeId] ?? [],
+        ...(view.kind === 'playlist' ? { entryIds: tracks } : {})
+      })
       setAdded((current) => new Set(current).add(view.probeId))
       showNotice(
         items.length === 1
@@ -146,6 +175,7 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
 
       {results.map((view) => {
         const done = added.has(view.probeId)
+        const tracks = trackPicks[view.probeId] ?? view.entries.map((entry) => entry.id)
         return (
           <article key={view.probeId} className="rounded-lg border border-velo-border bg-velo-card px-3 py-2.5">
             <h3 className="line-clamp-2 text-[13px] font-semibold text-velo-text">{view.title}</h3>
@@ -158,6 +188,15 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
                 .filter((part): part is string => part !== null)
                 .join(' · ')}
             </p>
+            {view.kind === 'playlist' && !done ? (
+              <PlaylistPicker
+                noun="tracks"
+                entries={view.entries}
+                selected={tracks}
+                disabled={adding !== null}
+                onChange={(next) => setTrackPicks((current) => ({ ...current, [view.probeId]: next }))}
+              />
+            ) : null}
             <div className="mt-2 flex flex-col gap-2">
               <select
                 aria-label={`Audio format for ${view.title}`}
@@ -175,14 +214,51 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
               </select>
               <button
                 type="button"
-                disabled={done || adding !== null}
+                disabled={done || adding !== null || (view.kind === 'playlist' && tracks.length === 0)}
                 onClick={() => void add(view)}
                 className="app-no-drag inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-velo-accent/50 bg-velo-accent/10 px-3 text-xs font-medium text-velo-text transition-colors hover:bg-velo-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {done ? <CheckIcon size={14} /> : <DownloadIcon size={14} />}
-                {done ? 'Added' : adding === view.probeId ? 'Adding...' : 'Download'}
+                {done
+                  ? 'Added'
+                  : adding === view.probeId
+                    ? 'Adding...'
+                    : view.kind === 'playlist'
+                      ? tracks.length === view.entries.length
+                        ? `Download whole playlist (${tracks.length})`
+                        : `Download ${tracks.length} selected`
+                      : 'Download'}
               </button>
             </div>
+            {view.captions.length > 0 && !done ? (
+              <fieldset disabled={adding !== null} className="mt-2 space-y-1.5 border-t border-velo-border pt-2">
+                <legend className="text-[10px] tracking-wider text-velo-muted uppercase">
+                  Captions (SRT, saved beside the audio)
+                </legend>
+                <div className="max-h-28 space-y-1 overflow-y-auto rounded-lg border border-velo-border px-3 py-2">
+                  {view.captions.map((caption) => {
+                    const picked = captionPicks[view.probeId] ?? []
+                    return (
+                      <label key={caption.id} className="app-no-drag flex items-center gap-2 text-xs text-velo-text">
+                        <input
+                          type="checkbox"
+                          checked={picked.includes(caption.id)}
+                          onChange={(event) =>
+                            setCaptionPicks((current) => ({
+                              ...current,
+                              [view.probeId]: event.target.checked
+                                ? [...picked, caption.id].slice(0, 20)
+                                : picked.filter((id) => id !== caption.id)
+                            }))
+                          }
+                        />
+                        <span className="min-w-0 truncate">{caption.label}</span>
+                      </label>
+                    )
+                  })}
+                </div>
+              </fieldset>
+            ) : null}
             {view.thumbnails.length > 0 && !done ? (
               <div className="mt-2 flex flex-col gap-2 border-t border-velo-border pt-2">
                 <select
@@ -204,7 +280,7 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
                   onClick={() => void addPicture(view)}
                   className="app-no-drag inline-flex h-9 w-full items-center justify-center rounded-lg border border-velo-border px-3 text-xs font-medium text-velo-text transition-colors hover:border-velo-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Download thumbnail only
+                  {view.kind === 'playlist' ? 'Download thumbnails only (selected tracks)' : 'Download thumbnail only'}
                 </button>
               </div>
             ) : null}

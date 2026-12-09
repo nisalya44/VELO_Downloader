@@ -46,3 +46,15 @@ test('FFmpeg marks the picture as cover art, not as a second video', () => {
   assert.ok(buildCoverArguments({ media: 'a.m4a', cover: 'c.jpg', output: 'o.m4a', extension: '.m4a' }).join(' ').includes('-disposition:v:0 attached_pic'))
   assert.ok(buildCoverArguments({ media: 'a.mp3', cover: 'c.jpg', output: 'o.mp3', extension: '.mp3' }).includes('-id3v2_version'))
 })
+
+test('pictures from addresses with no file extension are kept (YouTube Music), web pages are not', () => {
+  const options = thumbnailOptions({
+    thumbnails: [
+      { url: 'https://lh3.googleusercontent.com/AbCdEf=w544-h544-l90-rj', width: 544, height: 544 },
+      { url: 'https://i.example/page.html', width: 800, height: 800 },
+      { url: 'https://i.example/sb/storyboard3_L0/M0.jpg', width: 160, height: 90 }
+    ]
+  })
+  assert.deepEqual(options.map(thumbnailLabel), ['544x544 (JPG)'])
+  assert.ok(bestCover(options) !== null)
+})

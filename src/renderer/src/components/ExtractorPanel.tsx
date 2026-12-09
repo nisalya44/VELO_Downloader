@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import type { ExtractorProbeView, ExtractorStatus } from '@shared/extractor'
 import { formatMediaDuration } from '../lib/mediaPresentation'
 import { useUiStore } from '../stores/uiStore'
+import { PlaylistPicker } from './PlaylistPicker'
 import { AlertIcon, DownloadIcon, SearchIcon } from './ui/Icons'
 import { Badge, fieldClass } from './ui/primitives'
 
@@ -41,6 +42,8 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
   const [error, setError] = useState<string | null>(null)
   const [captionIds, setCaptionIds] = useState<string[]>([])
   const [thumbnailId, setThumbnailId] = useState('')
+  /** Ticked playlist tracks for the chosen result. Null means every track. */
+  const [trackIds, setTrackIds] = useState<string[] | null>(null)
 
   const tabKey = source.kind === 'tab' ? source.tabId : null
 
@@ -71,6 +74,7 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
   useEffect(() => {
     setCaptionIds([])
     setThumbnailId('')
+    setTrackIds(null)
   }, [selectedProbe])
 
   const choose = (view: ExtractorProbeView): void => {
@@ -102,12 +106,19 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
   const add = async (mode: 'media' | 'captions' | 'thumbnail' = 'media'): Promise<void> => {
     const captionsOnly = mode === 'captions'
     if (view === null || (optionId === '' && mode === 'media') || phase !== 'ready') return
+    if (view.kind === 'playlist' && pickedTracks.length === 0) {
+      setError('Tick at least one video first.')
+      return
+    }
+    setError(null)
     setPhase('adding')
     try {
       const items = await window.velo.extractor.addFromProbe({
         probeId: view.probeId,
         optionId: captionsOnly ? 's-only' : mode === 'thumbnail' ? thumbnailId || view.thumbnails[0]?.id || '' : optionId,
-        captionIds: captionsOnly || selected?.kind === 'video' ? captionIds : []
+        // Captions go with a video or an audio file alike (audio keeps them as .srt files beside it).
+        captionIds,
+        ...(view.kind === 'playlist' ? { entryIds: pickedTracks } : {})
       })
       if (mode !== 'media') {
         // The video itself can still be downloaded from the same check.
@@ -143,6 +154,7 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
   const canCheck = source.kind === 'tab' ? source.hasPage : link.trim() !== ''
   const view = results.find((entry) => entry.probeId === selectedProbe) ?? null
   const selected = view?.options.find((option) => option.id === optionId) ?? null
+  const pickedTracks = trackIds ?? view?.entries.map((entry) => entry.id) ?? []
 
   return (
     <div className="space-y-3">
@@ -221,12 +233,16 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
                 <span className="min-w-0">
                   <span className="line-clamp-1 block text-xs font-medium text-velo-text">{entry.title}</span>
                   <span className="block truncate text-[11px] text-velo-muted">
-                    {ORIGIN_LABEL[entry.origin]}
+                    {entry.kind === 'playlist'
+                      ? `Playlist / Mix - ${entry.entryCount} videos${entry.totalCount !== undefined ? ` of ${entry.totalCount}` : ''}`
+                      : ORIGIN_LABEL[entry.origin]}
                     {entry.site ? ` - ${entry.site}` : ''}
                   </span>
                 </span>
                 <span className="shrink-0 text-xs font-semibold text-velo-text">
-                  {entry.durationSeconds !== null ? formatMediaDuration(entry.durationSeconds) : 'Length unknown'}
+                  {entry.kind === 'playlist'
+                    ? `${entry.entryCount} videos`
+                    : entry.durationSeconds !== null ? formatMediaDuration(entry.durationSeconds) : 'Length unknown'}
                 </span>
               </button>
             )
@@ -265,6 +281,16 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
               ) : null}
             </div>
           </div>
+
+          {view.kind === 'playlist' ? (
+            <PlaylistPicker
+              noun="videos"
+              entries={view.entries}
+              selected={pickedTracks}
+              disabled={busy}
+              onChange={setTrackIds}
+            />
+          ) : null}
 
           <div className="mt-3 space-y-1.5">
             <label htmlFor="extractor-quality" className="text-[10px] tracking-wider text-velo-muted uppercase">
@@ -316,7 +342,7 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
 
           <button
             type="button"
-            disabled={busy || selected === null}
+            disabled={busy || selected === null || (view.kind === 'playlist' && pickedTracks.length === 0)}
             onClick={() => void add()}
             className="app-no-drag mt-3 inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-velo-accent/50 bg-velo-accent/10 px-3 text-xs font-medium text-velo-text transition-colors hover:bg-velo-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -324,7 +350,9 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
             {phase === 'adding'
               ? 'Adding...'
               : view.kind === 'playlist'
-                ? `Download ${view.entryCount} videos`
+                ? pickedTracks.length === view.entries.length
+                  ? `Download whole playlist (${pickedTracks.length} videos)`
+                  : `Download ${pickedTracks.length} selected`
                 : 'Download'}
           </button>
 
@@ -365,7 +393,7 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
                 onClick={() => void add('thumbnail')}
                 className="app-no-drag inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-velo-border px-3 text-xs font-medium text-velo-text transition-colors hover:border-velo-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Download thumbnail only
+                {view.kind === 'playlist' ? `Download ${pickedTracks.length} thumbnail${pickedTracks.length === 1 ? '' : 's'} only` : 'Download thumbnail only'}
               </button>
             </div>
           ) : null}
