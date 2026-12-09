@@ -56,7 +56,12 @@ export interface CommonArgumentOptions {
   ffmpegPath: string | null
   /** Page that embeds the video. Sent as the Referer so embed-restricted videos work. */
   referer?: string | null
+  /** Read the whole playlist (or YouTube Mix) the address points to, not just the one video. */
+  playlist?: boolean
 }
+
+/** A YouTube Mix never ends, so only the first part of a playlist is read. */
+export const PLAYLIST_READ_LIMIT = 100
 
 const REFERER_PARAM = 'velo_referer'
 
@@ -97,7 +102,7 @@ export function splitReferer(sourceUrl: string): { url: string; referer: string 
 function commonArguments(options: CommonArgumentOptions): string[] {
   const args = [
     '--ignore-config',
-    '--no-playlist',
+    ...(options.playlist ? ['--yes-playlist', '--playlist-end', String(PLAYLIST_READ_LIMIT)] : ['--no-playlist']),
     '--color',
     'never',
     '--encoding',
@@ -175,7 +180,17 @@ export function buildCaptionArguments(
     '--skip-download',
     // YouTube answers quick repeated caption requests with HTTP 429.
     '--sleep-subtitles',
+    '3',
+    '--sleep-requests',
+    '1',
+    '--retries',
+    '3',
+    '--extractor-retries',
     '2',
+    '--retry-sleep',
+    'http:exp=2:30',
+    '--retry-sleep',
+    'extractor:exp=2:30',
     '--write-subs',
     '--write-auto-subs',
     '--sub-langs',
@@ -184,6 +199,23 @@ export function buildCaptionArguments(
     'srt/vtt/best',
     '--convert-subs',
     'srt',
+    '-P',
+    options.workDir,
+    '-o',
+    `${OUTPUT_BASENAME}.%(ext)s`,
+    '--',
+    options.url
+  ]
+}
+
+/** Saves only the video's own picture as "media.jpg". Used when the page listed no usable picture. */
+export function buildThumbnailArguments(options: CommonArgumentOptions & { url: string; workDir: string }): string[] {
+  return [
+    ...commonArguments({ ...options, playlist: false }),
+    '--skip-download',
+    '--write-thumbnail',
+    '--convert-thumbnails',
+    'jpg',
     '-P',
     options.workDir,
     '-o',

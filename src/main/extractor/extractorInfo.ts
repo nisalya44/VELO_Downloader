@@ -324,10 +324,21 @@ export function buildVideoOptions(probe: VideoProbe): ExtractorQualityOption[] {
   return options
 }
 
-/** Playlist choices: quality caps are not stored per item, so only best video or audio are offered. */
+/** Heights offered for a playlist. Each item is capped to the chosen height, or to what it has. */
+export const PLAYLIST_HEIGHTS = [2160, 1440, 1080, 720, 480, 360, 240, 144]
+
+/** Playlist choices: a quality cap for every video, or sound only. */
 export function buildPlaylistOptions(): ExtractorQualityOption[] {
   return [
     { id: 'v-best', kind: 'video', label: 'Best available video', detail: 'MP4', height: null, estimatedBytes: null },
+    ...PLAYLIST_HEIGHTS.map((height): ExtractorQualityOption => ({
+      id: `v-${height}`,
+      kind: 'video',
+      label: `Up to ${height}p`,
+      detail: 'MP4 - a video with less is saved at its best',
+      height,
+      estimatedBytes: null
+    })),
     { id: 'a-m4a', kind: 'audio', label: 'Audio only (M4A)', detail: 'AAC', height: null, estimatedBytes: null },
     { id: 'a-mp3', kind: 'audio', label: 'Audio only (MP3)', detail: 'Converted with FFmpeg', height: null, estimatedBytes: null }
   ]

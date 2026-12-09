@@ -15,10 +15,11 @@ import {
   normalizeProbe,
   ProbeError,
   type NormalizedProbe,
+  type PlaylistProbe,
   type PlaylistEntry
 } from './extractorInfo.ts'
 import type { ProbeCandidate, ProbeOrigin } from './embeddedPlayers.ts'
-import { bestCover, thumbnailLabel, withCover, withThumbnailOnly } from './thumbnails.ts'
+import { bestCover, thumbnailLabel, withCover, withThumbnailOnly, type ThumbnailOption } from './thumbnails.ts'
 import { mergeCaptions, withCaptions, type CaptionTrack, type PageCaption } from './captions.ts'
 import {
   buildProbeArguments,
@@ -202,7 +203,14 @@ export class ExtractorService {
   /** Inspects one link and stores the private result under a short-lived probe ID. */
   async probe(
     rawUrl: string,
-    probeOptions: { signal?: AbortSignal; referer?: string | null; origin?: ProbeOrigin; titleHint?: string | null; durationHint?: number | null } = {}
+    probeOptions: {
+      signal?: AbortSignal
+      referer?: string | null
+      origin?: ProbeOrigin
+      titleHint?: string | null
+      durationHint?: number | null
+      playlist?: boolean
+    } = {}
   ): Promise<ExtractorProbeView> {
     const { signal } = probeOptions
     const referer = probeOptions.referer ?? null
@@ -219,7 +227,8 @@ export class ExtractorService {
       cacheDir: this.cacheDir,
       jsRuntime: tools.jsRuntime,
       ffmpegPath: tools.ffmpegPath,
-      referer
+      referer,
+      playlist: probeOptions.playlist === true
     })
     const stdout = await this.runJson(tools.ytDlpPath, args, extractorEnvironment(tools.jsRuntime), combined)
 
@@ -353,7 +362,7 @@ export class ExtractorService {
     const unique: ProbeCandidate[] = []
     const seen = new Set<string>()
     for (const candidate of candidates) {
-      const key = `${candidate.url}|${candidate.referer ?? ''}`
+      const key = `${candidate.url}|${candidate.referer ?? ''}|${candidate.playlist === true}`
       if (seen.has(key)) continue
       seen.add(key)
       unique.push(candidate)
@@ -396,6 +405,7 @@ export class ExtractorService {
                 signal: options.signal,
                 referer: candidate.referer,
                 origin: candidate.origin ?? 'link',
+                playlist: candidate.playlist === true,
                 titleHint: options.titleHint ?? null,
                 durationHint: audio && severalFiles ? candidate.durationSeconds ?? null : options.durationHint ?? null
               })
@@ -449,12 +459,17 @@ export class ExtractorService {
   }
 
   /** Builds queue-ready records for the chosen quality. The probe is consumed. */
-  createRecords(probeId: string, optionId: string, captionIds: readonly string[] = []): DownloadRecord[] {
+  createRecords(
+    probeId: string,
+    optionId: string,
+    captionIds: readonly string[] = [],
+    entryIds?: readonly string[]
+  ): DownloadRecord[] {
     this.evictExpired()
     const stored = this.probes.get(probeId)
     if (!stored) throw new Error('This link check has expired. Check the link again.')
-    if (/^t-\d{1,2}$/.test(optionId)) return this.createThumbnailRecord(stored, optionId)
-    if (optionId === CAPTIONS_ONLY) return this.createCaptionRecords(stored, captionIds)
+    if (/^t-\d{1,2}$/.test(optionId)) return this.createThumbnailRecord(stored, optionId, entryIds)
+    if (optionId === CAPTIONS_ONLY) return this.createCaptionRecords(stored, captionIds, entryIds)
     const option = stored.options.find((candidate) => candidate.id === optionId)
     if (!option) throw new Error('That quality is not available. Check the link again.')
 
@@ -467,7 +482,8 @@ export class ExtractorService {
     const resolution = option.kind === 'video' && option.height !== null ? `${option.height}p` : null
 
     const cover = stored.probe.kind === 'video' ? bestCover(stored.probe.thumbnails ?? []) : null
-    const tracks = option.kind === 'video' ? this.captionsOf(stored.probe) : []
+    // Audio downloads get their captions as .srt files beside the audio (audio files cannot hold them).
+    const tracks = this.captionsOf(stored.probe)
     const chosen = tracks.filter((_, index) => captionIds.includes(`c-${index}`))
 
     const records: DownloadRecord[] = []
@@ -485,7 +501,8 @@ export class ExtractorService {
       }))
     } else {
       const playlist = stored.probe
-      playlist.entries.forEach((entry: PlaylistEntry, index) => {
+      const picked = this.pickedEntries(playlist.entries, entryIds)
+      picked.forEach(({ entry, index }, position) => {
         records.push(this.buildRecord({
           sourceUrl: withCover(
             withCaptions(withReferer(entry.url, stored.referer), chosen),
@@ -494,11 +511,11 @@ export class ExtractorService {
           title: entry.title,
           fallbackName: `${this.fallbackName(playlist.site, entry.id)} ${index + 1}`,
           container,
-          resolution: null,
+          resolution,
           totalBytes: null,
           thumbnailUrl: null,
           // The list shows newest first, so give earlier playlist items a later timestamp.
-          createdAt: createdAt + (playlist.entries.length - index)
+          createdAt: createdAt + (picked.length - position)
         }))
       })
     }
@@ -508,7 +525,23 @@ export class ExtractorService {
   }
 
   /** One small .srt download per chosen caption, and no video. */
-  private createCaptionRecords(stored: StoredProbe, captionIds: readonly string[]): DownloadRecord[] {
+  /** The playlist tracks to download, each with its place in the list. No choice given means all of them. */
+  private pickedEntries(
+    entries: readonly PlaylistEntry[],
+    entryIds?: readonly string[]
+  ): Array<{ entry: PlaylistEntry; index: number }> {
+    const all = entries.map((entry, index) => ({ entry, index }))
+    if (entryIds === undefined) return all
+    const picked = all.filter(({ index }) => entryIds.includes(`e-${index}`))
+    if (picked.length === 0) throw new Error('Choose at least one track first.')
+    return picked
+  }
+
+  private createCaptionRecords(
+    stored: StoredProbe,
+    captionIds: readonly string[],
+    entryIds?: readonly string[]
+  ): DownloadRecord[] {
     const tracks = this.captionsOf(stored.probe)
     const chosen = tracks.filter((_, index) => captionIds.includes(`c-${index}`))
     if (chosen.length === 0) throw new Error('Choose at least one caption first.')
@@ -518,7 +551,7 @@ export class ExtractorService {
     const items =
       probe.kind === 'video'
         ? [{ url: probe.webpageUrl ?? stored.requestedUrl, title: probe.title, name: this.fallbackName(probe.site, probe.id) }]
-        : probe.entries.map((entry: PlaylistEntry, index) => ({
+        : this.pickedEntries(probe.entries, entryIds).map(({ entry, index }) => ({
             url: entry.url,
             title: entry.title,
             name: `${this.fallbackName(probe.site, entry.id)} ${index + 1}`
@@ -547,15 +580,24 @@ export class ExtractorService {
     return probe.kind === 'video' ? probe.captions ?? [] : [{ kind: 'site', lang: 'en', label: 'English (when available)' }]
   }
 
+  /** A playlist's items have different picture sizes, so it offers a size by rank instead. */
   private thumbnailChoices(probe: NormalizedProbe): Array<{ id: string; label: string }> {
-    return probe.kind === 'video' ? (probe.thumbnails ?? []).map((option, index) => ({ id: `t-${index}`, label: thumbnailLabel(option) })) : []
+    if (probe.kind === 'playlist') {
+      return [
+        { id: 't-0', label: 'Largest available' },
+        { id: 't-1', label: 'Medium size' },
+        { id: 't-2', label: 'Smallest' }
+      ]
+    }
+    return (probe.thumbnails ?? []).map((option, index) => ({ id: `t-${index}`, label: thumbnailLabel(option) }))
   }
 
   /** Saves one picture size alone. The check stays valid so the video can still be downloaded. */
-  private createThumbnailRecord(stored: StoredProbe, optionId: string): DownloadRecord[] {
+  private createThumbnailRecord(stored: StoredProbe, optionId: string, entryIds?: readonly string[]): DownloadRecord[] {
     const probe = stored.probe
-    const picture = probe.kind === 'video' ? probe.thumbnails?.[Number(optionId.slice(2))] : undefined
-    if (probe.kind !== 'video' || picture === undefined) throw new Error('That picture size is not available. Check the link again.')
+    if (probe.kind === 'playlist') return this.createPlaylistThumbnailRecords(stored, probe, optionId, entryIds)
+    const picture = probe.thumbnails?.[Number(optionId.slice(2))]
+    if (picture === undefined) throw new Error('That picture size is not available. Check the link again.')
     const size = picture.width !== null && picture.height !== null ? ` (${picture.width}x${picture.height})` : ' (thumbnail)'
     return [
       this.buildRecord({
@@ -569,6 +611,47 @@ export class ExtractorService {
         createdAt: this.now()
       })
     ]
+  }
+
+  /** One picture per chosen track: its largest, middle or smallest size. */
+  private createPlaylistThumbnailRecords(
+    stored: StoredProbe,
+    playlist: PlaylistProbe,
+    optionId: string,
+    entryIds?: readonly string[]
+  ): DownloadRecord[] {
+    const rank = Number(optionId.slice(2))
+    if (rank > 2) throw new Error('That picture size is not available. Check the link again.')
+    const createdAt = this.now()
+    const picked = this.pickedEntries(playlist.entries, entryIds)
+    const records: DownloadRecord[] = []
+    for (const { entry, index } of picked) {
+      const sizes = this.entryPictures(playlist, entry)
+      if (sizes.length === 0) continue
+      const picture = rank === 0 ? sizes[0] : rank === 1 ? sizes[Math.floor((sizes.length - 1) / 2)] : sizes[sizes.length - 1]
+      if (picture === undefined) continue
+      const size = picture.width !== null && picture.height !== null ? ` (${picture.width}x${picture.height})` : ' (thumbnail)'
+      records.push(this.buildRecord({
+        sourceUrl: withThumbnailOnly(withReferer(entry.url, stored.referer), picture),
+        title: `${entry.title ?? `${this.fallbackName(playlist.site, entry.id)} ${index + 1}`}${size}`,
+        fallbackName: `${this.fallbackName(playlist.site, entry.id)} ${index + 1}`,
+        container: picture.format,
+        resolution: null,
+        totalBytes: null,
+        thumbnailUrl: null,
+        createdAt: createdAt + (picked.length - records.length)
+      }))
+    }
+    if (records.length === 0) throw new Error('The site lists no thumbnails for these items.')
+    return records
+  }
+
+  /** The sizes of one playlist item, largest first. YouTube's own full-size picture is added for YouTube. */
+  private entryPictures(playlist: PlaylistProbe, entry: PlaylistEntry): ThumbnailOption[] {
+    const listed = entry.thumbnails ?? []
+    if (!/youtube/i.test(playlist.site ?? '') || entry.id === null || !/^[\w-]{11}$/.test(entry.id)) return listed
+    const own: ThumbnailOption = { url: `https://i.ytimg.com/vi/${entry.id}/maxresdefault.jpg`, width: 1280, height: 720, format: 'jpg' }
+    return [own, ...listed.filter((option) => (option.width ?? 0) < 1280)]
   }
 
   private captionOptions(probe: NormalizedProbe): Array<{ id: string; label: string }> {
@@ -650,7 +733,8 @@ export class ExtractorService {
         entryCount: 1,
         options: options.map((option) => ({ ...option })),
         captions: this.captionOptions(probe),
-        thumbnails: this.thumbnailChoices(probe)
+        thumbnails: this.thumbnailChoices(probe),
+        entries: []
       }
     }
     return {
@@ -666,7 +750,12 @@ export class ExtractorService {
       ...(probe.totalCount !== undefined ? { totalCount: probe.totalCount } : {}),
       options: options.map((option) => ({ ...option })),
       captions: this.captionOptions(probe),
-      thumbnails: []
+      thumbnails: this.thumbnailChoices(probe),
+      entries: probe.entries.map((entry, index) => ({
+        id: `e-${index}`,
+        title: entry.title ?? `Track ${index + 1}`,
+        durationSeconds: entry.durationSeconds
+      }))
     }
   }
 

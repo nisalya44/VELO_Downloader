@@ -271,7 +271,10 @@ test('video options list real heights only, plus audio', () => {
   assert.equal(options[0]?.height, 1080)
   assert.match(options[1]?.detail ?? '', /about 21\.0 MB|about 20\.\d+ MB|about 21 MB/)
   assert.equal(options.find((option) => option.id === 'a-mp3')?.estimatedBytes, null)
-  assert.deepEqual(buildPlaylistOptions().map((option) => option.id), ['v-best', 'a-m4a', 'a-mp3'])
+  assert.deepEqual(
+    buildPlaylistOptions().map((option) => option.id),
+    ['v-best', 'v-2160', 'v-1440', 'v-1080', 'v-720', 'v-480', 'v-360', 'v-240', 'v-144', 'a-m4a', 'a-mp3']
+  )
 })
 
 test('plain video files without codecs are still offered', () => {

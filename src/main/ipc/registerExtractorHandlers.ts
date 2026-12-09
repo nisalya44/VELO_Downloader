@@ -10,11 +10,24 @@ import {
 import type { AppWindow } from '../window/AppWindow'
 import type { TabManager } from '../browser/TabManager'
 import type { DownloadManager } from '../downloads/DownloadManager.ts'
-import { audioMediaCandidates, detectedMediaCandidates, embeddedPlayerCandidates, refererFor } from '../extractor/embeddedPlayers.ts'
+import {
+  audioMediaCandidates,
+  detectedMediaCandidates,
+  embeddedPlayerCandidates,
+  playlistCandidateFor,
+  refererFor
+} from '../extractor/embeddedPlayers.ts'
+import type { ProbeCandidate } from '../extractor/embeddedPlayers.ts'
 import type { ExtractorService } from '../extractor/ExtractorService.ts'
 
 function isTrustedSender(appWindow: AppWindow, event: IpcMainInvokeEvent): boolean {
   return appWindow.isUiSender(event.sender) && event.senderFrame?.parent === null
+}
+
+/** The playlist or Mix the open page belongs to, when it has one. */
+function playlistCandidates(pageUrl: string): ProbeCandidate[] {
+  const candidate = playlistCandidateFor(pageUrl)
+  return candidate === null ? [] : [candidate]
 }
 
 /**
@@ -52,7 +65,7 @@ export function registerExtractorIpcHandlers(
     }
     try {
       return await service.probeAll(
-        [...detected, ...embedded, { url, referer: null, origin: 'page' }],
+        [...detected, ...embedded, { url, referer: null, origin: 'page' }, ...playlistCandidates(url)],
         {
           titleHint: tabs.getPageTitleForMainProcess(parsed.data.tabId),
           durationHint: playerSeconds,
@@ -82,7 +95,7 @@ export function registerExtractorIpcHandlers(
     const detected = audioMediaCandidates(tabs.getDetectedMediaForMainProcess(parsed.data.tabId), url)
     const embedded = embeddedPlayerCandidates(tabs.getEmbeddedFrameUrlsForMainProcess(parsed.data.tabId), url)
     return service.probeAll(
-      [...detected, ...embedded, { url, referer: null, origin: 'page' }],
+      [...detected, ...embedded, { url, referer: null, origin: 'page' }, ...playlistCandidates(url)],
       {
         mode: 'audio',
         titleHint: tabs.getPageTitleForMainProcess(parsed.data.tabId),
@@ -103,7 +116,12 @@ export function registerExtractorIpcHandlers(
     const parsed = extractorAddRequestSchema.safeParse(payload)
     if (!parsed.success) throw new Error('Invalid download request.')
 
-    const records = service.createRecords(parsed.data.probeId, parsed.data.optionId, parsed.data.captionIds)
+    const records = service.createRecords(
+      parsed.data.probeId,
+      parsed.data.optionId,
+      parsed.data.captionIds,
+      parsed.data.entryIds
+    )
     const added: DownloadItemView[] = []
     for (const record of records) added.push(await manager.add(record))
     return added

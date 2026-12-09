@@ -7,7 +7,7 @@ import type { DownloadRecord } from './DownloadTypes.ts'
 import { withRefererFetch } from './fallbackFetch.ts'
 import { extractorEnvironment, type ResolvedExtractor } from '../extractor/binaries.ts'
 import { readCaptions, type CaptionTrack } from '../extractor/captions.ts'
-import { buildCaptionArguments, planFromRecord, splitReferer } from '../extractor/ytdlp.ts'
+import { buildCaptionArguments, splitReferer } from '../extractor/ytdlp.ts'
 import { runProcess, type RunProcessOptions, type RunProcessResult } from '../extractor/ytdlpProcess.ts'
 
 export interface CaptionExecutorOptions {
@@ -24,6 +24,82 @@ export interface CaptionExecutorOptions {
 
 const MAX_CAPTION_BYTES = 5 * 1024 * 1024
 const CAPTION_TIMEOUT_MS = 120_000
+const RATE_LIMITED = /HTTP Error 429|Too Many Requests/i
+/** Pause between two caption requests, and the first/longest pause after the site says "too many". */
+const REQUEST_GAP_MS = 4000
+const FIRST_COOLDOWN_MS = 20_000
+const MAX_COOLDOWN_MS = 240_000
+
+/**
+ * Every caption request to a site goes through one line. Each video starts its own yt-dlp run, and a
+ * playlist starts many at once; sites such as YouTube answer that burst with HTTP 429 (Too Many Requests).
+ * Here the runs go one at a time with a pause between them, and the pause grows after every 429.
+ */
+class CaptionThrottle {
+  private tail: Promise<void> = Promise.resolve()
+  private nextAt = 0
+  private cooldown = 0
+  /** True while the most recent run was refused with HTTP 429. */
+  limited = false
+
+  async run<T>(signal: AbortSignal, options: CaptionExecutorOptions, task: () => Promise<T>): Promise<T> {
+    const previous = this.tail
+    let release: () => void = () => undefined
+    this.tail = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    try {
+      await previous
+      signal.throwIfAborted()
+      const wait = this.nextAt - Date.now()
+      if (wait > 0) await sleepFor(wait, signal, options)
+      return await task()
+    } finally {
+      release()
+    }
+  }
+
+  finished(rateLimited: boolean): void {
+    this.limited = rateLimited
+    this.cooldown = rateLimited ? Math.min(this.cooldown === 0 ? FIRST_COOLDOWN_MS : this.cooldown * 2, MAX_COOLDOWN_MS) : 0
+    this.nextAt = Date.now() + (rateLimited ? this.cooldown : REQUEST_GAP_MS)
+  }
+}
+
+const throttles = new WeakMap<CaptionExecutorOptions, CaptionThrottle>()
+
+function throttleFor(options: CaptionExecutorOptions): CaptionThrottle {
+  let throttle = throttles.get(options)
+  if (throttle === undefined) {
+    throttle = new CaptionThrottle()
+    throttles.set(options, throttle)
+  }
+  return throttle
+}
+
+/** Waits, and stops waiting at once when the download is paused or cancelled. */
+async function sleepFor(ms: number, signal: AbortSignal, options: CaptionExecutorOptions): Promise<void> {
+  if (options.sleep !== undefined) {
+    await options.sleep(ms)
+    signal.throwIfAborted()
+    return
+  }
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    }, ms)
+    const onAbort = (): void => {
+      clearTimeout(timer)
+      reject(signal.reason instanceof Error ? signal.reason : new Error('Download stopped.'))
+    }
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+  })
+}
+
+const workSignal = (context: DownloadExecutionContext): AbortSignal =>
+  AbortSignal.any([context.signal, AbortSignal.timeout(CAPTION_TIMEOUT_MS)])
 
 interface Fetched {
   track: CaptionTrack
@@ -31,9 +107,9 @@ interface Fetched {
 }
 
 /**
- * Runs the normal download, then saves the chosen captions next to the video as .srt files
- * ("Name.srt", "Name.si.srt") and adds them to the video as selectable subtitle tracks.
- * The video is already safe by then, so a caption problem is reported as a warning only.
+ * Runs the normal download, then saves the chosen captions next to the file as .srt files
+ * ("Name.srt", "Name.si.srt") and, for a video, adds them as selectable subtitle tracks.
+ * The download is already safe by then, so a caption problem is reported as a warning only.
  */
 export function createCaptionExecutor(inner: DownloadExecutor, options: CaptionExecutorOptions): DownloadExecutor {
   return async (record, context) => {
@@ -41,7 +117,8 @@ export function createCaptionExecutor(inner: DownloadExecutor, options: CaptionE
     if (record.container === 'srt') return downloadCaptionOnly(record, context, options)
     const result = await inner(record, context)
     const tracks = readCaptions(record.sourceUrl)
-    if (tracks.length === 0 || planFromRecord(record).mode === 'audio') return result
+    // Audio gets its captions as .srt files beside it; a video also carries them inside.
+    if (tracks.length === 0) return result
     try {
       return await addCaptions(record, tracks, result, context, options)
     } catch (error) {
@@ -63,7 +140,6 @@ async function downloadCaptionOnly(
     partialPath: record.partialPath
   })
   const workDir = await options.fileManager.prepareWorkDirectory(paths.partialPath)
-  const signal = AbortSignal.any([context.signal, AbortSignal.timeout(CAPTION_TIMEOUT_MS)])
   try {
     await context.reportProgress({
       receivedBytes: 0,
@@ -71,13 +147,16 @@ async function downloadCaptionOnly(
       filePath: paths.filePath,
       partialPath: paths.partialPath
     })
+    // Waiting in line behind other caption requests must not use up this download's time limit.
     const [fetched] =
       track.kind === 'site'
-        ? await fetchSiteCaptions(record, [track], workDir, signal, options)
-        : await fetchFileCaptions([track], workDir, signal, options)
+        ? await fetchSiteCaptions(record, [track], workDir, context.signal, options)
+        : await fetchFileCaptions([track], workDir, workSignal(context), options)
     if (fetched === undefined) {
       throw new Error(
-        `The ${track.label} captions could not be downloaded. The site may be limiting requests; try again in a few minutes.`
+        throttleFor(options).limited
+          ? `The site is limiting caption requests (too many requests). Wait a few minutes, then press Retry to get the ${track.label} captions.`
+          : `The ${track.label} captions could not be downloaded. The site may be limiting requests; try again in a few minutes.`
       )
     }
     await rename(fetched.path, paths.partialPath)
@@ -99,7 +178,6 @@ async function addCaptions(
   const video = result.filePath
   const scratchOwner = `${video}.part`
   const workDir = await options.fileManager.prepareWorkDirectory(scratchOwner)
-  const signal = AbortSignal.any([context.signal, AbortSignal.timeout(CAPTION_TIMEOUT_MS)])
   try {
     await context.reportProgress({
       receivedBytes: result.receivedBytes ?? 0,
@@ -109,10 +187,10 @@ async function addCaptions(
       phase: 'merging'
     })
 
-    const fetched = [
-      ...(await fetchSiteCaptions(record, tracks, workDir, signal, options)),
-      ...(await fetchFileCaptions(tracks, workDir, signal, options))
-    ].sort((a, b) => tracks.indexOf(a.track) - tracks.indexOf(b.track))
+    const siteCaptions = await fetchSiteCaptions(record, tracks, workDir, context.signal, options)
+    // Fresh time limit: the line for site captions can be long.
+    const signal = workSignal(context)
+    const fetched = [...siteCaptions, ...(await fetchFileCaptions(tracks, workDir, signal, options))].sort((a, b) => tracks.indexOf(a.track) - tracks.indexOf(b.track))
 
     // "Name.srt" is what every player picks up by itself; further languages carry their code.
     const base = join(dirname(video), parse(video).name)
@@ -125,13 +203,14 @@ async function addCaptions(
     const size = embedded ? (await stat(video)).size : null
     const failed = tracks.filter((track) => !fetched.some((item) => item.track === track))
     const missing = failed.length
+    const limited = throttleFor(options).limited
     return {
       ...result,
       ...(size === null ? {} : { receivedBytes: size, totalBytes: size }),
       published: true,
       warning:
         missing > 0
-          ? `The video was saved, but ${missing} of ${tracks.length} captions could not be downloaded (${failed.map((track) => track.label).join(', ')}). The site may be limiting requests; try again in a few minutes.`
+          ? `The video was saved, but ${missing} of ${tracks.length} captions could not be downloaded (${failed.map((track) => track.label).join(', ')}). ${limited ? 'The site is limiting caption requests, so wait a few minutes before retrying.' : 'The site may be limiting requests; try again in a few minutes.'}`
           : null
     }
   } finally {
@@ -150,18 +229,24 @@ async function fetchSiteCaptions(
   const tools = options.resolve()
   if (wanted.length === 0 || tools.ytDlpPath === null) return []
   const got = new Map<CaptionTrack, Fetched>()
-  // Sites rate-limit caption requests (HTTP 429), so the missing ones are retried after a pause.
+  const throttle = throttleFor(options)
+  // Sites rate-limit caption requests (HTTP 429). The runs share one line with growing pauses, and
+  // the tracks that are still missing are asked for again, but only when the site said "too many".
   for (let pass = 0; pass < 3 && got.size < wanted.length; pass += 1) {
-    if (pass > 0) await pause(pass === 1 ? 6000 : 15000, signal, options)
     const missing = wanted.filter((track) => !got.has(track))
-    for (const fetched of await runSiteCaptions(record, missing, workDir, signal, options)) got.set(fetched.track, fetched)
+    const { fetched, rateLimited } = await throttle.run(signal, options, async () => {
+      let outcome: { fetched: Fetched[]; rateLimited: boolean } | null = null
+      try {
+        outcome = await runSiteCaptions(record, missing, workDir, signal, options)
+      } finally {
+        throttle.finished(outcome?.rateLimited ?? false)
+      }
+      return outcome
+    })
+    for (const item of fetched) got.set(item.track, item)
+    if (!rateLimited) break
   }
   return [...got.values()]
-}
-
-async function pause(ms: number, signal: AbortSignal, options: CaptionExecutorOptions): Promise<void> {
-  await (options.sleep ?? ((delay: number) => new Promise<void>((resolve) => setTimeout(resolve, delay))))(ms)
-  signal.throwIfAborted()
 }
 
 async function runSiteCaptions(
@@ -170,7 +255,7 @@ async function runSiteCaptions(
   workDir: string,
   signal: AbortSignal,
   options: CaptionExecutorOptions
-): Promise<Fetched[]> {
+): Promise<{ fetched: Fetched[]; rateLimited: boolean }> {
   const tools = options.resolve()
   const source = splitReferer(record.sourceUrl)
   const run = options.run ?? runProcess
@@ -186,14 +271,18 @@ async function runSiteCaptions(
       ffmpegPath: tools.ffmpegPath
     }),
     env: extractorEnvironment(tools.jsRuntime),
-    signal
+    // Only the run itself is timed, not the wait for a turn.
+    signal: AbortSignal.any([signal, AbortSignal.timeout(CAPTION_TIMEOUT_MS)])
   })
   if (outcome.exitCode !== 0) options.log?.(`yt-dlp captions: ${outcome.stderrTail.slice(-300)}`)
 
   const names = new Set(await readdir(workDir))
-  return wanted
+  const fetched = wanted
     .filter((track) => names.has(`media.${track.lang}.srt`))
     .map((track) => ({ track, path: join(workDir, `media.${track.lang}.srt`) }))
+  // yt-dlp exits 0 when some captions fail with 429, so the message is checked, not the exit code.
+  const rateLimited = fetched.length < wanted.length && RATE_LIMITED.test(outcome.stderrTail)
+  return { fetched, rateLimited }
 }
 
 async function fetchFileCaptions(

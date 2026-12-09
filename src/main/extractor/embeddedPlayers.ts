@@ -17,6 +17,8 @@ export interface ProbeCandidate {
   origin?: ProbeOrigin
   /** Length the page's own player reported for this exact file. */
   durationSeconds?: number | null
+  /** Read the whole playlist or Mix this address belongs to. */
+  playlist?: boolean
 }
 
 export interface DetectedMediaInput {
@@ -96,6 +98,28 @@ function parse(value: string): URL | null {
   } catch {
     return null
   }
+}
+
+const YOUTUBE_PAGE_HOSTS = new Set(['youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'])
+// Watch Later and Liked videos need a login, so VELO can never read them.
+const PRIVATE_LISTS = new Set(['WL', 'LL', 'LM'])
+
+/**
+ * A YouTube video opened from a playlist or a Mix ("watch?v=...&list=...") is two things: the one
+ * video, and the list it belongs to. The page candidate only ever finds the video, so this adds the list.
+ */
+export function playlistCandidateFor(pageUrl: string): ProbeCandidate | null {
+  const page = parse(pageUrl)
+  if (page === null || !YOUTUBE_PAGE_HOSTS.has(page.hostname.toLowerCase()) || page.pathname !== '/watch') return null
+  const list = page.searchParams.get('list')
+  const video = page.searchParams.get('v')
+  if (list === null || !/^[\w-]{10,64}$/.test(list) || PRIVATE_LISTS.has(list)) return null
+  if (video === null || !YOUTUBE_ID.test(video)) return null
+  // A Mix is built around the video it started from, so the address keeps both.
+  const url = new URL(page.origin + '/watch')
+  url.searchParams.set('v', video)
+  url.searchParams.set('list', list)
+  return { url: url.toString(), referer: null, origin: 'page', playlist: true }
 }
 
 /** Page address without the fragment, safe to send as a Referer. */

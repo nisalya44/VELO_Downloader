@@ -46,15 +46,20 @@ export function thumbnailOptions(raw: Record<string, unknown>): ThumbnailOption[
   const found: ThumbnailOption[] = []
   const add = (value: unknown, width: unknown, height: unknown, fallbackFormat: ThumbnailOption['format'] | null): void => {
     const url = httpUrl(value)
-    if (url === null) return
-    const format = formatOf(url) ?? fallbackFormat
+    if (url === null || NOT_COVERS.test(url.pathname)) return
+    // An address with no file extension at all is allowed (its real type is checked from the bytes later);
+    // one that names another kind of file, such as a web page, is not a picture.
+    const hasExtension = /\.[A-Za-z0-9]+$/.test(url.pathname)
+    const format = formatOf(url) ?? (hasExtension ? null : fallbackFormat)
     if (format === null) return
     found.push({ url: url.href, width: dimension(width), height: dimension(height), format })
   }
   if (Array.isArray(raw.thumbnails)) {
     for (const entry of raw.thumbnails) {
       const item = record(entry)
-      if (item !== null) add(item.url, item.width, item.height, null)
+      // Many sites (YouTube Music, for one) serve pictures from addresses with no file extension. The real
+      // type is checked from the downloaded bytes later, so JPEG is only a label here.
+      if (item !== null) add(item.url, item.width, item.height, 'jpg')
     }
   }
   add(raw.thumbnail, null, null, 'jpg')
@@ -71,6 +76,9 @@ export function thumbnailOptions(raw: Record<string, unknown>): ThumbnailOption[
   // Sizes without a stated width are listed last: they are usually the site's "default" picture.
   return distinct.sort((a, b) => pixels(b) - pixels(a)).slice(0, MAX_OPTIONS)
 }
+
+/** Pictures that are only a seek-bar sprite or a storyboard strip, not a cover. */
+const NOT_COVERS = /storyboard|sprite|\/sb\//i
 
 export function thumbnailLabel(option: ThumbnailOption): string {
   const size = option.width !== null && option.height !== null ? `${option.width}x${option.height}` : 'Original size'

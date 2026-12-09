@@ -46,7 +46,8 @@ const extractor: ExtractorApi = {
     ipcRenderer.invoke(IpcChannels.extractorAddFromProbe, {
       probeId: input.probeId,
       optionId: input.optionId,
-      captionIds: input.captionIds
+      captionIds: input.captionIds,
+      entryIds: input.entryIds
     })
 }
 

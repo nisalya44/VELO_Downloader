@@ -135,6 +135,7 @@ async function bootstrap(): Promise<void> {
     }), {
       fileManager: downloadFileManager,
       resolve: resolveTools,
+      cacheDir: extractorCacheDir,
       fetch: robustFetch,
       log: (message) => console.log(`[velo-cover] ${message}`)
     })

@@ -42,6 +42,8 @@ export interface DownloadExecutionResult {
   published?: boolean
   /** Something minor that went wrong; shown on the completed download. */
   warning?: string | null
+  /** A small embedded picture (data: URI) for the download list, when one was found along the way. */
+  thumbnailUrl?: string | null
 }
 
 export interface DownloadExecutionContext {
@@ -422,6 +424,7 @@ export class DownloadManager {
         etag: result.etag === undefined ? current.etag : result.etag,
         lastModified: result.lastModified === undefined ? current.lastModified : result.lastModified,
         acceptRanges: result.acceptRanges === undefined ? current.acceptRanges : result.acceptRanges,
+        thumbnailUrl: result.thumbnailUrl === undefined ? current.thumbnailUrl : result.thumbnailUrl,
         status: 'completed',
         errorMessage: result.warning ?? null,
         completedAt: this.now(),
