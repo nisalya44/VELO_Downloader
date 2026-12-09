@@ -9,7 +9,7 @@ import type { ResolvedExtractor } from '../extractor/binaries.ts'
 import { buildThumbnailArguments, splitReferer } from '../extractor/ytdlp.ts'
 import { extractorEnvironment } from '../extractor/binaries.ts'
 import { DIRECT_MEDIA_EXTENSIONS } from './createMediaDownloadRecord.ts'
-import { imageFormatOf, MAX_THUMBNAIL_FILE_BYTES, readCover, readThumbnailOnly } from '../extractor/thumbnails.ts'
+import { imageFormatOf, isCoverDisabled, MAX_THUMBNAIL_FILE_BYTES, readCover, readThumbnailOnly } from '../extractor/thumbnails.ts'
 import { runProcess, type RunProcessOptions, type RunProcessResult } from '../extractor/ytdlpProcess.ts'
 import { failureHint, remuxTimeoutMs, replaceFile, savedNoun, STOPPED_NOTE } from './postProcessing.ts'
 
@@ -57,6 +57,8 @@ export function createCoverExecutor(inner: DownloadExecutor, options: CoverExecu
     const result = await inner(record, context)
     // The video itself is saved now (and its captions, if they were asked for, have already been handled).
     await context.reportStage?.({ id: 'video', state: 'done' })
+    // The person chose to keep the file untouched: no thumbnail is merged into it.
+    if (isCoverDisabled(record.sourceUrl)) return result
     const extension = parse(result.filePath).ext.toLowerCase()
     if (!AUDIO_EXTENSIONS.has(extension) && !VIDEO_EXTENSIONS.has(extension)) {
       if (plan.includes('thumbnail')) {

@@ -47,7 +47,9 @@ const extractor: ExtractorApi = {
       probeId: input.probeId,
       optionId: input.optionId,
       captionIds: input.captionIds,
-      entryIds: input.entryIds
+      entryIds: input.entryIds,
+      // Without this the "Merge thumbnail into the file" checkbox never reaches the main process.
+      embedThumbnail: input.embedThumbnail
     })
 }
 

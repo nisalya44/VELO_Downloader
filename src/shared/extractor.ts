@@ -81,6 +81,11 @@ export interface ExtractorAddRequest {
   captionIds?: string[]
   /** For a playlist: only these tracks. Leave out to take every track. */
   entryIds?: string[]
+  /**
+   * Merge the site's thumbnail into the finished file as its cover picture. Defaults to true.
+   * Turn it off to keep the file exactly as downloaded (the picture on the download card still shows).
+   */
+  embedThumbnail?: boolean
 }
 
 /** Restricted extraction surface exposed to the trusted VELO renderer. */
