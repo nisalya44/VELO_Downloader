@@ -60,6 +60,8 @@ interface ScannedImage {
 interface Scan {
   id: string
   pageUrl: string
+  /** Names the folder when several pictures are saved together. */
+  title: string
   createdAt: number
   images: Map<string, ScannedImage>
 }
@@ -100,7 +102,7 @@ export class ImageService {
     this.options = options
   }
 
-  async scan(pageUrl: string, raw: unknown, signal?: AbortSignal): Promise<ImageScanView> {
+  async scan(pageUrl: string, raw: unknown, signal?: AbortSignal, pageTitle?: string | null): Promise<ImageScanView> {
     const maxImages = this.options.maxImages ?? 80
     const parsed = parsePageImages(raw, maxImages + 1)
     const truncated = parsed.length > maxImages
@@ -134,6 +136,7 @@ export class ImageService {
     const scan: Scan = {
       id,
       pageUrl,
+      title: pageTitle?.trim() || `${new URL(pageUrl).hostname} images`,
       createdAt: (this.options.now ?? Date.now)(),
       images: new Map(ordered.map((entry) => [entry.id, entry]))
     }
@@ -186,6 +189,7 @@ export class ImageService {
         completedAt: null
       })
     }
+    if (records.length > 1) return records.map((record) => ({ ...record, folder: scan.title }))
     return records
   }
 

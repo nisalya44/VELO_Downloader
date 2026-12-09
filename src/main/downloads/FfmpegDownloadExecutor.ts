@@ -78,7 +78,7 @@ async function execute(
   const paths = await options.fileManager.prepare(record.fileName, {
     filePath: record.filePath,
     partialPath: record.partialPath
-  })
+  }, record.folder)
   const workDir = `${paths.partialPath}${WORK_SUFFIX}`
   await rm(workDir, { recursive: true, force: true })
   await mkdir(workDir, { recursive: true })

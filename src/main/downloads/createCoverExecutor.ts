@@ -129,7 +129,7 @@ async function downloadPictureOnly(
   const paths = await options.fileManager.prepare(record.fileName, {
     filePath: record.filePath,
     partialPath: record.partialPath
-  })
+  }, record.folder)
   await context.reportProgress({ receivedBytes: 0, totalBytes: null, filePath: paths.filePath, partialPath: paths.partialPath })
   const signal = AbortSignal.any([context.signal, AbortSignal.timeout(COVER_TIMEOUT_MS)])
   // A YouTube video without a full-size picture still has a smaller one.

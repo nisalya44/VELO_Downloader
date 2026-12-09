@@ -1,6 +1,5 @@
 import { ipcMain, shell, type IpcMainInvokeEvent } from 'electron'
 import { lstat } from 'node:fs/promises'
-import { dirname, resolve } from 'node:path'
 import type { DownloadAction } from '@shared/downloads'
 import { IpcChannels } from '@shared/ipc-channels'
 import {
@@ -26,11 +25,7 @@ async function requireManagedCompletedFile(
     throw new Error('This download does not have a completed file to open.')
   }
 
-  const root = await fileManager.getDirectory()
-  const absolutePath = resolve(filePath)
-  if (dirname(absolutePath) !== root) {
-    throw new Error('The saved download path is outside VELO’s download folder.')
-  }
+  const absolutePath = await fileManager.resolveManagedFile(filePath)
 
   const info = await lstat(absolutePath)
   if (info.isSymbolicLink() || !info.isFile()) {

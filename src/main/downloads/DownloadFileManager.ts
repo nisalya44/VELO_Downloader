@@ -1,4 +1,4 @@
-import { constants as fsConstants } from 'node:fs'
+import { constants as fsConstants, lstatSync } from 'node:fs'
 import {
   copyFile,
   lstat,
@@ -33,7 +33,8 @@ export interface DownloadFileManagerOptions {
 /**
  * Owns paths and filesystem transitions for VELO's direct downloads.
  *
- * All managed files are direct children of the configured download directory.
+ * Managed files sit directly in the configured download directory, or one level down in a
+ * group folder (a playlist, a set of pictures, a file with its captions).
  * Existing persisted paths are validated before they are touched. Partial files
  * are never followed through symlinks, and finalization never overwrites an
  * existing destination.
@@ -57,13 +58,40 @@ export class DownloadFileManager {
   }
 
   /**
+   * Creates a new folder for downloads that belong together and returns its name. An existing
+   * folder is never reused: a second download of the same list gets "Name (1)".
+   */
+  async createFolder(title: string): Promise<string> {
+    const root = await this.getRoot()
+    const base = sanitizeFolderName(title)
+
+    for (let attempt = 0; attempt < this.maxNameAttempts; attempt += 1) {
+      const name = numberedName(base, '', attempt)
+      try {
+        await mkdir(path.join(root, name))
+        return name
+      } catch (error) {
+        if (!isNodeError(error, 'EEXIST')) throw error
+      }
+    }
+
+    throw new Error('Unable to create a unique download folder.')
+  }
+
+  /** Validates a stored path and returns it resolved. Throws when VELO does not manage it. */
+  async resolveManagedFile(filePath: string): Promise<string> {
+    return this.validateManagedPath(await this.getRoot(), filePath)
+  }
+
+  /**
    * Allocate a fresh destination or validate paths already stored in a record.
    * A fresh .part file is created exclusively to prevent two jobs from sharing
    * the same path. The caller should persist the returned paths before transfer.
    */
   async prepare(
     fileName: string,
-    existing: ExistingDownloadFilePaths = { filePath: null, partialPath: null }
+    existing: ExistingDownloadFilePaths = { filePath: null, partialPath: null },
+    folder?: string
   ): Promise<DownloadFilePaths> {
     const root = await this.getRoot()
 
@@ -73,6 +101,8 @@ export class DownloadFileManager {
 
     if (existing.filePath !== null && existing.partialPath !== null) {
       const paths = this.validatePair(root, existing.filePath, existing.partialPath)
+      // The group folder may have been deleted since this download was queued.
+      await mkdir(path.dirname(paths.partialPath), { recursive: true })
       await this.assertRegularFileOrMissing(paths.partialPath)
 
       if (await this.pathExists(paths.filePath)) {
@@ -92,7 +122,15 @@ export class DownloadFileManager {
       return paths
     }
 
-    const safeName = sanitizeDownloadFileName(fileName)
+    let directory = root
+    let safeName = sanitizeDownloadFileName(fileName)
+    if (folder !== undefined) {
+      const folderName = sanitizeFolderName(folder)
+      directory = path.join(root, folderName)
+      await mkdir(directory, { recursive: true })
+      // Folder and file together stay as short as a lone file name, for the Windows path limit.
+      safeName = shortenFileName(safeName, MAX_NAME_LENGTH - folderName.length - 1)
+    }
     const parsed = path.parse(safeName)
     // Counted from the plain name, so a taken "Name (1)" becomes "Name (2)", not "Name (1) (1)".
     const base = numberedBase(parsed.name)
@@ -101,7 +139,7 @@ export class DownloadFileManager {
       const candidateName = attempt === 0
         ? safeName
         : numberedName(base, parsed.ext, attempt)
-      const filePath = path.join(root, candidateName)
+      const filePath = this.validateManagedPath(root, path.join(directory, candidateName))
       const partialPath = `${filePath}.part`
 
       if (await this.pathExists(filePath)) continue
@@ -173,7 +211,7 @@ export class DownloadFileManager {
     for (let attempt = 0; attempt < this.maxNameAttempts; attempt += 1) {
       const targetPath = attempt === 0
         ? safeFinal
-        : path.join(root, numberedName(base, parsed.ext, attempt))
+        : path.join(parsed.dir, numberedName(base, parsed.ext, attempt))
 
       try {
         await link(safePartial, targetPath)
@@ -306,8 +344,14 @@ export class DownloadFileManager {
       relative === '..' ||
       relative.startsWith(`..${path.sep}`) ||
       path.isAbsolute(relative) ||
-      path.dirname(resolved) !== root
+      (path.dirname(resolved) !== root && path.dirname(path.dirname(resolved)) !== root)
     ) {
+      throw new Error('Download path is outside the configured download directory.')
+    }
+
+    const parent = path.dirname(resolved)
+    // A group folder swapped for a link would lead writes outside the download directory.
+    if (parent !== root && lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink()) {
       throw new Error('Download path is outside the configured download directory.')
     }
 
@@ -328,7 +372,7 @@ export class DownloadFileManager {
     const base = numberedBase(parsed.name)
 
     for (let attempt = 0; attempt < this.maxNameAttempts; attempt += 1) {
-      const filePath = path.join(root, numberedName(base, parsed.ext, attempt))
+      const filePath = path.join(parsed.dir, numberedName(base, parsed.ext, attempt))
       const partialPath = `${filePath}.part`
       if (filePath === current.filePath) continue
       if (await this.pathExists(filePath)) continue
@@ -384,7 +428,9 @@ export class DownloadFileManager {
  * pushed the full path past the 260-character Windows limit ("unable to open for writing").
  */
 function workDirectoryPath(root: string, safePartial: string): string {
-  const digest = createHash('sha1').update(path.basename(safePartial)).digest('hex').slice(0, 12)
+  // Scratch folders always sit in the root, which keeps their long paths short. For a file in the root
+  // the relative path is just its name, so jobs paused by earlier versions still find their folder.
+  const digest = createHash('sha1').update(path.relative(root, safePartial)).digest('hex').slice(0, 12)
   return path.join(root, `${digest}.work`)
 }
 
@@ -425,13 +471,27 @@ export function sanitizeDownloadFileName(input: string): string {
   }
 
   // Keep paths comfortably below legacy Windows path component limits.
-  if (name.length > 180) {
-    const parsed = path.parse(name)
-    const extension = parsed.ext.slice(0, 20)
-    name = `${parsed.name.slice(0, 180 - extension.length)}${extension}`
-  }
+  name = shortenFileName(name, MAX_NAME_LENGTH)
 
   return name || 'download'
+}
+
+const MAX_NAME_LENGTH = 180
+const MAX_FOLDER_LENGTH = 60
+
+function shortenFileName(name: string, limit: number): string {
+  if (name.length <= limit) return name
+  const parsed = path.parse(name)
+  const extension = parsed.ext.slice(0, 20)
+  return `${parsed.name.slice(0, limit - extension.length)}${extension}`
+}
+
+/** A playlist or page title made safe to use as one folder name. */
+export function sanitizeFolderName(title: string): string {
+  // A few extra characters are allowed so a numbered "Name (12)" is not cut back to "Name".
+  const safe = sanitizeDownloadFileName(title)
+  const limit = / \(\d+\)$/.test(safe) ? MAX_FOLDER_LENGTH + 7 : MAX_FOLDER_LENGTH
+  return safe.slice(0, limit).replace(/[\ud800-\udbff]$/, '').replace(/[. ]+$/, '') || 'download'
 }
 
 function isNodeError(error: unknown, code: string): error is NodeJS.ErrnoException {

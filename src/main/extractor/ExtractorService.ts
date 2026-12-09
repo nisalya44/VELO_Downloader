@@ -571,7 +571,12 @@ export class ExtractorService {
     }
 
     this.probes.delete(probeId)
-    return records
+    // Several files, or one file with its caption files beside it, are kept together in a folder.
+    return this.inFolder(records, stored.probe.title, records.length > 1 || chosen.length > 0)
+  }
+
+  private inFolder(records: DownloadRecord[], title: string, group = records.length > 1): DownloadRecord[] {
+    return group ? records.map((record) => ({ ...record, folder: title })) : records
   }
 
   /** One small .srt download per chosen caption, and no video. */
@@ -623,7 +628,7 @@ export class ExtractorService {
         records.push(record)
       }
     }
-    return records
+    return this.inFolder(records, probe.title)
   }
 
   private captionsOf(probe: NormalizedProbe): CaptionTrack[] {
@@ -696,7 +701,7 @@ export class ExtractorService {
       records.push(record)
     }
     if (records.length === 0) throw new Error('The site lists no thumbnails for these items.')
-    return records
+    return this.inFolder(records, playlist.title)
   }
 
   /** The sizes of one playlist item, largest first. YouTube's own full-size picture is added for YouTube. */

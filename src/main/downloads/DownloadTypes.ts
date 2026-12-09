@@ -8,6 +8,8 @@ export interface DownloadRecord {
   id: string
   sourceUrl: string
   fileName: string
+  /** Name of the group folder this download is saved in. Absent for a lone file. */
+  folder?: string
   filePath: string | null
   partialPath: string | null
   thumbnailUrl: string | null

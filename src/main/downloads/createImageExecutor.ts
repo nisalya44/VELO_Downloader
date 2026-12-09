@@ -99,7 +99,7 @@ async function downloadImage(
   const request = options.fetch ?? globalThis.fetch
   const signal = AbortSignal.any([context.signal, AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS)])
 
-  let paths = await fileManager.prepare(record.fileName, { filePath: record.filePath, partialPath: record.partialPath })
+  let paths = await fileManager.prepare(record.fileName, { filePath: record.filePath, partialPath: record.partialPath }, record.folder)
   await context.reportProgress({ receivedBytes: 0, totalBytes: record.totalBytes, filePath: paths.filePath, partialPath: paths.partialPath })
 
   try {
@@ -133,7 +133,7 @@ async function downloadImage(
     const planned = parse(paths.filePath)
     if (planned.ext.slice(1).toLowerCase() !== extension) {
       await fileManager.removePartial(paths.partialPath).catch(() => undefined)
-      paths = await fileManager.prepare(sanitizeDownloadFileName(`${parse(record.fileName).name}.${extension}`))
+      paths = await fileManager.prepare(sanitizeDownloadFileName(`${parse(record.fileName).name}.${extension}`), undefined, record.folder)
     }
     await context.reportProgress({
       receivedBytes: output.length,
