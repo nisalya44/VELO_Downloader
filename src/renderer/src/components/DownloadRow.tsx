@@ -141,6 +141,13 @@ export function DownloadRow({ item, onAction }: DownloadRowProps) {
           </div>
         ) : null}
 
+        {item.status === 'completed' && item.errorMessage !== null ? (
+          <p className="mt-2 flex items-start gap-1.5 text-xs text-velo-warning">
+            <AlertIcon size={14} className="mt-px shrink-0" />
+            <span className="min-w-0 break-words select-text">{item.errorMessage}</span>
+          </p>
+        ) : null}
+
         {item.status === 'failed' && item.errorMessage !== null ? (
           <p className="mt-2 flex items-start gap-1.5 text-xs text-velo-danger">
             <AlertIcon size={14} className="mt-px shrink-0" />

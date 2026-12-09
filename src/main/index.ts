@@ -20,6 +20,7 @@ import { createFfmpegDownloadExecutor } from './downloads/FfmpegDownloadExecutor
 import { BrowserDownloadBroker, createBrowserDownloadExecutor } from './downloads/BrowserDownloadExecutor.ts'
 import { registerDownloadIpcHandlers } from './ipc/registerDownloadHandlers.ts'
 import { createExtractorDownloadExecutor } from './downloads/ExtractorDownloadExecutor.ts'
+import { createCaptionExecutor } from './downloads/createCaptionExecutor.ts'
 import { createUniversalExecutor } from './downloads/createUniversalExecutor.ts'
 import { ExtractorService } from './extractor/ExtractorService.ts'
 import { resolveExtractor } from './extractor/binaries.ts'
@@ -112,9 +113,10 @@ async function bootstrap(): Promise<void> {
   })
 
   // Direct media files keep using the HTTP executor; YouTube, other sites and manifests use yt-dlp.
+  // Captions are added after whichever engine saved the video.
   const manager = new DownloadManager(
     repository,
-    createUniversalExecutor({
+    createCaptionExecutor(createUniversalExecutor({
       http: createHttpDownloadExecutor({ fileManager: downloadFileManager, fetch: robustFetch }),
       browser: createBrowserDownloadExecutor({ fileManager: downloadFileManager, broker: browserDownloads }),
       ffmpeg: createFfmpegDownloadExecutor({ fileManager: downloadFileManager, resolve: resolveTools }),
@@ -123,6 +125,12 @@ async function bootstrap(): Promise<void> {
         resolve: resolveTools,
         cacheDir: extractorCacheDir
       })
+    }), {
+      fileManager: downloadFileManager,
+      resolve: resolveTools,
+      cacheDir: extractorCacheDir,
+      fetch: robustFetch,
+      log: (message) => console.log(`[velo-captions] ${message}`)
     })
   )
   const extractorService = new ExtractorService({ resolve: resolveTools, cacheDir: extractorCacheDir, fetch: robustFetch })
@@ -135,6 +143,7 @@ async function bootstrap(): Promise<void> {
     onDownloadIntercepted: (info, webContentsId) => tabManager?.handleInterceptedDownload(info, webContentsId),
     claimDownload: (item) => browserDownloads.claim(item),
     onMediaRequest: (candidate, webContentsId) => tabManager?.handleMediaRequest(candidate, webContentsId),
+    onCaptionRequest: (url, webContentsId) => tabManager?.handleCaptionRequest(url, webContentsId),
     onStreamingActivity: (activity, webContentsId) =>
       tabManager?.handleStreamingActivity(activity, webContentsId)
   })

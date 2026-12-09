@@ -19,6 +19,12 @@ export interface ExtractorQualityOption {
   estimatedBytes: number | null
 }
 
+export interface ExtractorCaptionOption {
+  /** Opaque ID such as "c-0". */
+  id: string
+  label: string
+}
+
 /** Where a result came from: the video playing on the page, an embedded player, the page, or a typed link. */
 export type ExtractorOrigin = 'detected' | 'embedded' | 'page' | 'link'
 
@@ -35,6 +41,8 @@ export interface ExtractorProbeView {
   /** 1 for a single video; the number of queued-able videos for a playlist. */
   entryCount: number
   options: ExtractorQualityOption[]
+  /** Captions that can be saved with a video download. */
+  captions: ExtractorCaptionOption[]
 }
 
 export interface ExtractorStatus {
@@ -50,6 +58,8 @@ export interface ExtractorStatus {
 export interface ExtractorAddRequest {
   probeId: string
   optionId: string
+  /** Captions to save beside the video. Ignored for audio downloads. */
+  captionIds?: string[]
 }
 
 /** Restricted extraction surface exposed to the trusted VELO renderer. */

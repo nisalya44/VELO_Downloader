@@ -32,7 +32,8 @@ export const extractorProbeUrlSchema = z.strictObject({ url: z.string().trim().m
 
 export const extractorAddRequestSchema = z.strictObject({
   probeId: z.string().regex(/^[A-Za-z0-9-]{1,64}$/),
-  optionId: z.string().regex(/^[a-z]-[a-z0-9]{1,12}$/)
+  optionId: z.string().regex(/^[a-z]-[a-z0-9]{1,12}$/),
+  captionIds: z.array(z.string().regex(/^c-\d{1,2}$/)).max(20).optional()
 })
 
 export const downloadActionRequestSchema = z.strictObject({

@@ -9,6 +9,7 @@ import type {
 } from '../../shared/media'
 
 const MAX_SOURCE_URL_LENGTH = 16_384
+const MAX_CAPTION_FILES_PER_TAB = 40
 const DEFAULT_MAX_CANDIDATES_PER_TAB = 100
 
 /** Query parameters that only select a chunk of the same file (Facebook, some CDNs). */
@@ -85,6 +86,8 @@ interface TabDetectionState {
   candidates: Map<string, StoredCandidate>
   /** Internal frame ID to provider mapping. Never exposed to the renderer. */
   streamingActivities: Map<string, EmbeddedStreamingActivitySummary['provider']>
+  /** Caption file addresses the document requested. Never exposed to the renderer. */
+  captionUrls: Set<string>
 }
 
 export interface MediaDetectionCoordinatorOptions {
@@ -198,7 +201,8 @@ export class MediaDetectionCoordinator {
         generation: 0,
         revision: 0,
         candidates: new Map(),
-        streamingActivities: new Map()
+        streamingActivities: new Map(),
+        captionUrls: new Set()
       })
     }
 
@@ -555,6 +559,16 @@ export class MediaDetectionCoordinator {
     return longest
   }
 
+  /** Remembers a caption file the current document requested. */
+  addCaptionUrlForMainProcess(tabId: string, url: string): void {
+    const state = this.activeState(tabId)
+    if (state && state.captionUrls.size < MAX_CAPTION_FILES_PER_TAB) state.captionUrls.add(url)
+  }
+
+  listCaptionUrlsForMainProcess(tabId: string): string[] {
+    return [...(this.activeState(tabId)?.captionUrls ?? [])]
+  }
+
   /** Removes all state belonging to a closed tab. Safe to repeat. */
   closeTab(tabId: string): void {
     if (this.disposed) return
@@ -582,6 +596,7 @@ export class MediaDetectionCoordinator {
     state.revision += 1
     state.candidates.clear()
     state.streamingActivities.clear()
+    state.captionUrls.clear()
 
     return this.getSnapshot(tabId)
   }

@@ -1,4 +1,5 @@
 import type { ExtractorQualityOption } from '@shared/extractor'
+import { siteCaptions, type CaptionTrack } from './captions.ts'
 
 /**
  * Turns yt-dlp's "-J" JSON into a small, validated structure.
@@ -29,6 +30,7 @@ export interface VideoProbe {
   durationSeconds: number | null
   thumbnailCandidates: string[]
   formats: ProbeFormat[]
+  captions?: CaptionTrack[]
 }
 
 export interface PlaylistProbe {
@@ -191,7 +193,8 @@ export function normalizeProbe(json: unknown, requestedUrl: string): NormalizedP
     uploader,
     durationSeconds: positive(raw.duration),
     thumbnailCandidates: normalizeThumbnails(raw),
-    formats
+    formats,
+    captions: siteCaptions(raw)
   }
 }
 

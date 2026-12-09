@@ -38,6 +38,10 @@ export interface DownloadExecutionResult {
   etag?: string | null
   lastModified?: string | null
   acceptRanges?: boolean | null
+  /** The final file already exists, so a pause or cancel arriving now must not undo the completion. */
+  published?: boolean
+  /** Something minor that went wrong; shown on the completed download. */
+  warning?: string | null
 }
 
 export interface DownloadExecutionContext {
@@ -399,7 +403,7 @@ export class DownloadManager {
       })
 
       const stopReason = this.stopReasons.get(id)
-      if (stopReason) {
+      if (stopReason && !result?.published) {
         await this.applyStopResult(id)
         return
       }
@@ -419,7 +423,7 @@ export class DownloadManager {
         lastModified: result.lastModified === undefined ? current.lastModified : result.lastModified,
         acceptRanges: result.acceptRanges === undefined ? current.acceptRanges : result.acceptRanges,
         status: 'completed',
-        errorMessage: null,
+        errorMessage: result.warning ?? null,
         completedAt: this.now(),
         updatedAt: this.now()
       })

@@ -39,6 +39,7 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
   const [selectedProbe, setSelectedProbe] = useState('')
   const [optionId, setOptionId] = useState('')
   const [error, setError] = useState<string | null>(null)
+  const [captionIds, setCaptionIds] = useState<string[]>([])
 
   const tabKey = source.kind === 'tab' ? source.tabId : null
 
@@ -64,6 +65,11 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
     setError(null)
     setPhase('idle')
   }, [tabKey])
+
+  // Caption choices belong to one result.
+  useEffect(() => {
+    setCaptionIds([])
+  }, [selectedProbe])
 
   const choose = (view: ExtractorProbeView): void => {
     setSelectedProbe(view.probeId)
@@ -91,11 +97,15 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
     }
   }, [phase, source, link])
 
-  const add = async (): Promise<void> => {
-    if (view === null || optionId === '' || phase !== 'ready') return
+  const add = async (captionsOnly = false): Promise<void> => {
+    if (view === null || (optionId === '' && !captionsOnly) || phase !== 'ready') return
     setPhase('adding')
     try {
-      const items = await window.velo.extractor.addFromProbe({ probeId: view.probeId, optionId })
+      const items = await window.velo.extractor.addFromProbe({
+        probeId: view.probeId,
+        optionId: captionsOnly ? 's-only' : optionId,
+        captionIds: captionsOnly || selected?.kind === 'video' ? captionIds : []
+      })
       // The chosen result is used up; the others stay available for another download.
       const remaining = results.filter((entry) => entry.probeId !== view.probeId)
       setResults(remaining)
@@ -104,7 +114,7 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
       showNotice(
         items.length === 1
           ? `Added ${items[0]?.fileName ?? 'the video'} to the download queue.`
-          : `Added ${items.length} videos to the download queue.`
+          : `Added ${items.length} ${captionsOnly ? 'caption files' : 'videos'} to the download queue.`
       )
       setLink('')
       setPhase(remaining.length > 0 ? 'ready' : 'idle')
@@ -266,6 +276,34 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
             </select>
           </div>
 
+          {selected !== null ? (
+            view.captions.length > 0 ? (
+              <fieldset disabled={busy} className="mt-3 space-y-1.5">
+                <legend className="text-[10px] tracking-wider text-velo-muted uppercase">Captions (SRT)</legend>
+                <div className="max-h-28 space-y-1 overflow-y-auto rounded-lg border border-velo-border px-3 py-2">
+                  {view.captions.map((caption) => (
+                    <label key={caption.id} className="app-no-drag flex items-center gap-2 text-xs text-velo-text">
+                      <input
+                        type="checkbox"
+                        checked={captionIds.includes(caption.id)}
+                        onChange={(event) =>
+                          setCaptionIds((current) =>
+                            event.target.checked
+                              ? [...current, caption.id].slice(0, 20)
+                              : current.filter((id) => id !== caption.id)
+                          )
+                        }
+                      />
+                      <span className="min-w-0 truncate">{caption.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ) : (
+              <p className="mt-3 text-[11px] text-velo-muted">No captions were found for this video.</p>
+            )
+          ) : null}
+
           <button
             type="button"
             disabled={busy || selected === null}
@@ -279,6 +317,19 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
                 ? `Download ${view.entryCount} videos`
                 : 'Download'}
           </button>
+
+          {view.captions.length > 0 ? (
+            <button
+              type="button"
+              disabled={busy || captionIds.length === 0}
+              onClick={() => void add(true)}
+              className="app-no-drag mt-2 inline-flex h-9 w-full items-center justify-center gap-2 rounded-lg border border-velo-border px-3 text-xs font-medium text-velo-text transition-colors hover:border-velo-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {captionIds.length === 0
+                ? 'Tick captions to download them without the video'
+                : `Download ${captionIds.length} caption${captionIds.length === 1 ? '' : 's'} only (SRT)`}
+            </button>
+          ) : null}
 
           <p className="mt-2 text-[11px] leading-relaxed text-velo-muted">
             VELO downloads publicly available media only. It does not use your browser cookies or logins and never bypasses DRM.
