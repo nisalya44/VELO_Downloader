@@ -116,12 +116,15 @@ export function registerExtractorIpcHandlers(
     const parsed = extractorAddRequestSchema.safeParse(payload)
     if (!parsed.success) throw new Error('Invalid download request.')
 
-    const records = service.createRecords(
+    const created = service.createRecords(
       parsed.data.probeId,
       parsed.data.optionId,
       parsed.data.captionIds,
-      parsed.data.entryIds
+      parsed.data.entryIds,
+      parsed.data.embedThumbnail ?? true
     )
+    // Playlist tracks (a YouTube Mix above all) are only listed, so their list pictures are fetched here.
+    const records = await service.fillPreviews(created)
     const added: DownloadItemView[] = []
     for (const record of records) added.push(await manager.add(record))
     return added

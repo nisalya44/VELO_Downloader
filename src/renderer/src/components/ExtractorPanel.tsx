@@ -42,6 +42,8 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
   const [error, setError] = useState<string | null>(null)
   const [captionIds, setCaptionIds] = useState<string[]>([])
   const [thumbnailId, setThumbnailId] = useState('')
+  /** Put the site's thumbnail inside the finished file. Off keeps the file exactly as downloaded. */
+  const [mergeThumbnail, setMergeThumbnail] = useState(true)
   /** Ticked playlist tracks for the chosen result. Null means every track. */
   const [trackIds, setTrackIds] = useState<string[] | null>(null)
 
@@ -118,6 +120,7 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
         optionId: captionsOnly ? 's-only' : mode === 'thumbnail' ? thumbnailId || view.thumbnails[0]?.id || '' : optionId,
         // Captions go with a video or an audio file alike (audio keeps them as .srt files beside it).
         captionIds,
+        embedThumbnail: mergeThumbnail,
         ...(view.kind === 'playlist' ? { entryIds: pickedTracks } : {})
       })
       if (mode !== 'media') {
@@ -339,6 +342,22 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
               <p className="mt-3 text-[11px] text-velo-muted">No captions were found for this video.</p>
             )
           ) : null}
+
+          <label className="app-no-drag mt-3 flex items-start gap-2 text-xs text-velo-text">
+            <input
+              type="checkbox"
+              checked={mergeThumbnail}
+              disabled={busy}
+              onChange={(event) => setMergeThumbnail(event.target.checked)}
+              className="mt-0.5"
+            />
+            <span className="min-w-0">
+              Merge thumbnail into the file
+              <span className="block text-[11px] text-velo-muted">
+                Turn off to save the video exactly as downloaded, with no cover picture added.
+              </span>
+            </span>
+          </label>
 
           <button
             type="button"

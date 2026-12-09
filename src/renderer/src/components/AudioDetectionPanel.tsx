@@ -37,6 +37,8 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
   /** Ticked playlist tracks per result. Missing means every track. */
   const [trackPicks, setTrackPicks] = useState<Record<string, string[]>>({})
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set())
+  /** Put the site's thumbnail inside each audio file. Off keeps the file exactly as downloaded. */
+  const [mergeThumbnail, setMergeThumbnail] = useState(true)
   const [adding, setAdding] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -133,6 +135,7 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
         probeId: view.probeId,
         optionId,
         captionIds: captionPicks[view.probeId] ?? [],
+        embedThumbnail: mergeThumbnail,
         ...(view.kind === 'playlist' ? { entryIds: tracks } : {})
       })
       setAdded((current) => new Set(current).add(view.probeId))
@@ -212,6 +215,15 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
                   </option>
                 ))}
               </select>
+              <label className="app-no-drag flex items-center gap-2 text-xs text-velo-text">
+                <input
+                  type="checkbox"
+                  checked={mergeThumbnail}
+                  disabled={done || adding !== null}
+                  onChange={(event) => setMergeThumbnail(event.target.checked)}
+                />
+                <span>Merge thumbnail into the file</span>
+              </label>
               <button
                 type="button"
                 disabled={done || adding !== null || (view.kind === 'playlist' && tracks.length === 0)}

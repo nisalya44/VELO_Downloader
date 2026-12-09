@@ -34,7 +34,9 @@ export const extractorAddRequestSchema = z.strictObject({
   probeId: z.string().regex(/^[A-Za-z0-9-]{1,64}$/),
   optionId: z.string().regex(/^[a-z]-[a-z0-9]{1,12}$/),
   captionIds: z.array(z.string().regex(/^c-\d{1,2}$/)).max(20).optional(),
-  entryIds: z.array(z.string().regex(/^e-\d{1,3}$/)).max(200).optional()
+  entryIds: z.array(z.string().regex(/^e-\d{1,3}$/)).max(200).optional(),
+  /** Merge the site's thumbnail into the finished file. Leave out for the default (on). */
+  embedThumbnail: z.boolean().optional()
 })
 
 export const downloadActionRequestSchema = z.strictObject({

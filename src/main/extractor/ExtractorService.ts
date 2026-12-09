@@ -19,7 +19,15 @@ import {
   type PlaylistEntry
 } from './extractorInfo.ts'
 import type { ProbeCandidate, ProbeOrigin } from './embeddedPlayers.ts'
-import { bestCover, thumbnailLabel, withCover, withThumbnailOnly, type ThumbnailOption } from './thumbnails.ts'
+import {
+  bestCover,
+  imageFormatOf,
+  thumbnailLabel,
+  withCover,
+  withoutCover,
+  withThumbnailOnly,
+  type ThumbnailOption
+} from './thumbnails.ts'
 import { mergeCaptions, withCaptions, type CaptionTrack, type PageCaption } from './captions.ts'
 import {
   buildProbeArguments,
@@ -36,7 +44,32 @@ const MAX_STORED_PROBES = 60
 const PROBE_TIMEOUT_MS = 90_000
 const MAX_THUMBNAIL_BYTES = 250 * 1024
 const THUMBNAIL_TIMEOUT_MS = 8000
-const ALLOWED_THUMBNAIL_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp'])
+// List pictures are stored inside every download row, so playlist pictures are kept small.
+const MAX_LIST_PREVIEW_BYTES = 120 * 1024
+const LIST_PREVIEW_TIMEOUT_MS = 5000
+const LIST_PREVIEW_BUDGET_MS = 20_000
+const LIST_PREVIEW_CONCURRENCY = 8
+const PREVIEW_ATTEMPTS = 5
+
+/** A picture the app can draw. The bytes decide, because many sites label images wrongly or not at all. */
+const PREVIEW_MIME = { jpg: 'image/jpeg', png: 'image/png', webp: 'image/webp' } as const
+
+const YOUTUBE_SITE = /youtube/i
+
+/** YouTube serves a small picture for every video from its image host, with no request to the site itself. */
+function youtubePreviewUrls(site: string | null, id: string | null): string[] {
+  if (site === null || !YOUTUBE_SITE.test(site) || id === null || !/^[\w-]{11}$/.test(id)) return []
+  return [`https://i.ytimg.com/vi/${id}/mqdefault.jpg`, `https://i.ytimg.com/vi/${id}/hqdefault.jpg`]
+}
+
+/** Sizes closest to a 320 px wide card first; sizes with no stated width last. */
+function previewCandidatesFrom(options: readonly ThumbnailOption[]): string[] {
+  const distance = (option: ThumbnailOption): number => (option.width === null ? Number.MAX_SAFE_INTEGER : Math.abs(option.width - 320))
+  return [...options]
+    .filter((option) => option.url.startsWith('https://'))
+    .sort((a, b) => distance(a) - distance(b))
+    .map((option) => option.url)
+}
 
 export interface ExtractorServiceOptions {
   resolve: () => ResolvedExtractor
@@ -166,6 +199,8 @@ export class ExtractorService {
   private readonly now: () => number
   private readonly createId: () => string
   private readonly probes = new Map<string, StoredProbe>()
+  /** Pictures still to be fetched for freshly created records, keyed by record ID. */
+  private readonly pendingPreviews = new Map<string, { candidates: string[]; referer: string | null }>()
   private versionPromise: Promise<string | null> | null = null
 
   constructor(options: ExtractorServiceOptions) {
@@ -251,7 +286,19 @@ export class ExtractorService {
       probe = { ...probe, durationSeconds: durationHint }
     }
 
-    const thumbnailUrl = probe.kind === 'video' ? await this.fetchThumbnail(probe.thumbnailCandidates) : null
+    const thumbnailUrl =
+      probe.kind === 'video'
+        ? await this.fetchThumbnail(
+            [
+              ...probe.thumbnailCandidates,
+              ...youtubePreviewUrls(probe.site, probe.id),
+              ...previewCandidatesFrom(probe.thumbnails ?? [])
+            ],
+            referer,
+            MAX_THUMBNAIL_BYTES,
+            THUMBNAIL_TIMEOUT_MS
+          )
+        : null
     const options = probe.kind === 'video' ? buildVideoOptions(probe) : buildPlaylistOptions()
 
     this.evictExpired()
@@ -463,7 +510,8 @@ export class ExtractorService {
     probeId: string,
     optionId: string,
     captionIds: readonly string[] = [],
-    entryIds?: readonly string[]
+    entryIds?: readonly string[],
+    embedThumbnail = true
   ): DownloadRecord[] {
     this.evictExpired()
     const stored = this.probes.get(probeId)
@@ -482,6 +530,9 @@ export class ExtractorService {
     const resolution = option.kind === 'video' && option.height !== null ? `${option.height}p` : null
 
     const cover = stored.probe.kind === 'video' ? bestCover(stored.probe.thumbnails ?? []) : null
+    // "Merge thumbnail" off: the file is saved exactly as downloaded, with no cover picture put into it.
+    const finish = (url: string, entryCover: ThumbnailOption | null): string =>
+      embedThumbnail ? withCover(url, entryCover) : withoutCover(url)
     // Audio downloads get their captions as .srt files beside the audio (audio files cannot hold them).
     const tracks = this.captionsOf(stored.probe)
     const chosen = tracks.filter((_, index) => captionIds.includes(`c-${index}`))
@@ -490,7 +541,7 @@ export class ExtractorService {
     if (stored.probe.kind === 'video') {
       const video = stored.probe
       records.push(this.buildRecord({
-        sourceUrl: withCover(withCaptions(withReferer(video.webpageUrl ?? stored.requestedUrl, stored.referer), chosen), cover),
+        sourceUrl: finish(withCaptions(withReferer(video.webpageUrl ?? stored.requestedUrl, stored.referer), chosen), cover),
         title: video.title,
         fallbackName: this.fallbackName(video.site, video.id),
         container,
@@ -503,11 +554,8 @@ export class ExtractorService {
       const playlist = stored.probe
       const picked = this.pickedEntries(playlist.entries, entryIds)
       picked.forEach(({ entry, index }, position) => {
-        records.push(this.buildRecord({
-          sourceUrl: withCover(
-            withCaptions(withReferer(entry.url, stored.referer), chosen),
-            bestCover(entry.thumbnails ?? [])
-          ),
+        const record = this.buildRecord({
+          sourceUrl: finish(withCaptions(withReferer(entry.url, stored.referer), chosen), bestCover(entry.thumbnails ?? [])),
           title: entry.title,
           fallbackName: `${this.fallbackName(playlist.site, entry.id)} ${index + 1}`,
           container,
@@ -516,7 +564,9 @@ export class ExtractorService {
           thumbnailUrl: null,
           // The list shows newest first, so give earlier playlist items a later timestamp.
           createdAt: createdAt + (picked.length - position)
-        }))
+        })
+        this.rememberPreview(record, playlist, entry, stored.referer)
+        records.push(record)
       })
     }
 
@@ -550,16 +600,16 @@ export class ExtractorService {
     const probe = stored.probe
     const items =
       probe.kind === 'video'
-        ? [{ url: probe.webpageUrl ?? stored.requestedUrl, title: probe.title, name: this.fallbackName(probe.site, probe.id) }]
+        ? [{ url: probe.webpageUrl ?? stored.requestedUrl, title: probe.title, name: this.fallbackName(probe.site, probe.id), entry: null as PlaylistEntry | null }]
         : this.pickedEntries(probe.entries, entryIds).map(({ entry, index }) => ({
             url: entry.url,
             title: entry.title,
-            name: `${this.fallbackName(probe.site, entry.id)} ${index + 1}`
+            name: `${this.fallbackName(probe.site, entry.id)} ${index + 1}`,
+            entry: entry as PlaylistEntry | null
           }))
     for (const item of items) {
       for (const track of chosen) {
-        records.push(
-          this.buildRecord({
+        const record = this.buildRecord({
             sourceUrl: withCaptions(withReferer(item.url, stored.referer), [track]),
             title: `${item.title ?? item.name}${chosen.length > 1 || items.length > 1 ? `.${track.lang.replace(/-orig$/, '')}` : ''}`,
             fallbackName: item.name,
@@ -569,7 +619,8 @@ export class ExtractorService {
             thumbnailUrl: stored.thumbnailUrl,
             createdAt: createdAt + records.length * -1
           })
-        )
+        if (item.entry !== null && probe.kind === 'playlist') this.rememberPreview(record, probe, item.entry, stored.referer)
+        records.push(record)
       }
     }
     return records
@@ -631,7 +682,7 @@ export class ExtractorService {
       const picture = rank === 0 ? sizes[0] : rank === 1 ? sizes[Math.floor((sizes.length - 1) / 2)] : sizes[sizes.length - 1]
       if (picture === undefined) continue
       const size = picture.width !== null && picture.height !== null ? ` (${picture.width}x${picture.height})` : ' (thumbnail)'
-      records.push(this.buildRecord({
+      const record = this.buildRecord({
         sourceUrl: withThumbnailOnly(withReferer(entry.url, stored.referer), picture),
         title: `${entry.title ?? `${this.fallbackName(playlist.site, entry.id)} ${index + 1}`}${size}`,
         fallbackName: `${this.fallbackName(playlist.site, entry.id)} ${index + 1}`,
@@ -640,7 +691,9 @@ export class ExtractorService {
         totalBytes: null,
         thumbnailUrl: null,
         createdAt: createdAt + (picked.length - records.length)
-      }))
+      })
+      this.rememberPreview(record, playlist, entry, stored.referer)
+      records.push(record)
     }
     if (records.length === 0) throw new Error('The site lists no thumbnails for these items.')
     return records
@@ -759,22 +812,75 @@ export class ExtractorService {
     }
   }
 
-  private async fetchThumbnail(candidates: readonly string[]): Promise<string | null> {
-    for (const url of candidates.slice(0, 2)) {
-      if (!url.startsWith('https://')) continue
+  /** Notes where a playlist track's list picture can be found. The picture itself is fetched by fillPreviews. */
+  private rememberPreview(record: DownloadRecord, playlist: PlaylistProbe, entry: PlaylistEntry, referer: string | null): void {
+    const candidates = [
+      ...youtubePreviewUrls(playlist.site, entry.id),
+      ...previewCandidatesFrom(entry.thumbnails ?? [])
+    ]
+    if (candidates.length > 0) this.pendingPreviews.set(record.id, { candidates, referer })
+  }
+
+  /**
+   * Gives each playlist track's download its small list picture. Tracks of a playlist (a YouTube Mix
+   * above all) are only listed, not opened one by one, so they have no picture until this runs.
+   * It never fails: a track whose picture cannot be fetched simply keeps the placeholder, and the
+   * whole step stops after a fixed time so a slow site cannot hold up adding the downloads.
+   */
+  async fillPreviews(records: readonly DownloadRecord[]): Promise<DownloadRecord[]> {
+    const work = records.filter((record) => record.thumbnailUrl === null && this.pendingPreviews.has(record.id))
+    const found = new Map<string, string>()
+    const budget = AbortSignal.timeout(LIST_PREVIEW_BUDGET_MS)
+    const queue = [...work]
+    const worker = async (): Promise<void> => {
+      for (let record = queue.shift(); record !== undefined && !budget.aborted; record = queue.shift()) {
+        const pending = this.pendingPreviews.get(record.id)
+        if (pending === undefined) continue
+        const picture = await this.fetchThumbnail(pending.candidates, pending.referer, MAX_LIST_PREVIEW_BYTES, LIST_PREVIEW_TIMEOUT_MS, budget)
+        if (picture !== null) found.set(record.id, picture)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(LIST_PREVIEW_CONCURRENCY, work.length) }, worker))
+    for (const record of records) this.pendingPreviews.delete(record.id)
+    return records.map((record) => (found.has(record.id) ? { ...record, thumbnailUrl: found.get(record.id) ?? null } : record))
+  }
+
+  /**
+   * Fetches a small picture for a result or a list row and returns it as a data: image.
+   * Each address is tried in turn (a site's best-looking size is often missing for older videos).
+   * The type comes from the bytes, not from the server's label, and the page that embeds the video is
+   * sent as the Referer because many sites refuse pictures requested from nowhere.
+   */
+  private async fetchThumbnail(
+    candidates: readonly string[],
+    referer: string | null,
+    maxBytes: number,
+    timeoutMs: number,
+    outer?: AbortSignal
+  ): Promise<string | null> {
+    const fetcher = referer === null ? this.fetcher : withRefererFetch(this.fetcher, referer)
+    for (const url of [...new Set(candidates)].filter((candidate) => candidate.startsWith('https://')).slice(0, PREVIEW_ATTEMPTS)) {
+      if (outer?.aborted) return null
       try {
-        const response = await this.fetcher(url, {
-          signal: AbortSignal.timeout(THUMBNAIL_TIMEOUT_MS),
+        const timeout = AbortSignal.timeout(timeoutMs)
+        const response = await fetcher(url, {
+          signal: outer ? AbortSignal.any([outer, timeout]) : timeout,
           redirect: 'follow',
-          headers: { Accept: 'image/jpeg,image/png,image/webp' }
+          headers: { Accept: 'image/webp,image/jpeg,image/png,image/*;q=0.8' }
         })
         if (!response.ok) continue
-        const type = (response.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
-        if (!ALLOWED_THUMBNAIL_TYPES.has(type)) continue
         const declared = Number(response.headers.get('content-length'))
-        if (Number.isFinite(declared) && declared > MAX_THUMBNAIL_BYTES) continue
+        if (Number.isFinite(declared) && declared > maxBytes) {
+          await response.body?.cancel().catch(() => undefined)
+          continue
+        }
         const bytes = Buffer.from(await response.arrayBuffer())
-        if (bytes.byteLength === 0 || bytes.byteLength > MAX_THUMBNAIL_BYTES) continue
+        if (bytes.byteLength === 0 || bytes.byteLength > maxBytes) continue
+        // The bytes decide; the server's own label is trusted only when the bytes are not recognised.
+        const sniffed = imageFormatOf(bytes)
+        const declaredType = (response.headers.get('content-type') ?? '').split(';')[0]?.trim().toLowerCase() ?? ''
+        const type = sniffed !== null ? PREVIEW_MIME[sniffed] : Object.values(PREVIEW_MIME).find((mime) => mime === declaredType)
+        if (type === undefined) continue
         return `data:${type};base64,${bytes.toString('base64')}`
       } catch {
         // A missing thumbnail is cosmetic; try the next candidate.

@@ -13,6 +13,7 @@ export interface ThumbnailOption {
 
 const COVER_PARAM = 'velo_cover'
 const THUMB_ONLY_PARAM = 'velo_thumb_only'
+const NO_COVER_PARAM = 'velo_no_cover'
 const MAX_OPTIONS = 8
 export const MAX_THUMBNAIL_FILE_BYTES = 20 * 1024 * 1024
 
@@ -114,6 +115,26 @@ export const readCover = (sourceUrl: string): string | null => readParam(sourceU
 export const withThumbnailOnly = (sourceUrl: string, option: ThumbnailOption): string =>
   withParam(sourceUrl, THUMB_ONLY_PARAM, option.url)
 export const readThumbnailOnly = (sourceUrl: string): string | null => readParam(sourceUrl, THUMB_ONLY_PARAM)
+
+/**
+ * Marks a download whose finished file must be left exactly as downloaded: no cover picture is
+ * merged into it, and none is looked up later either. (The list thumbnail on the card is separate.)
+ */
+export function withoutCover(sourceUrl: string): string {
+  try {
+    return withParam(sourceUrl, NO_COVER_PARAM, '1')
+  } catch {
+    return sourceUrl
+  }
+}
+
+export function isCoverDisabled(sourceUrl: string): boolean {
+  try {
+    return new URLSearchParams(new URL(sourceUrl).hash.replace(/^#/, '')).get(NO_COVER_PARAM) === '1'
+  } catch {
+    return false
+  }
+}
 
 export function imageFormatOf(bytes: Uint8Array): 'jpg' | 'png' | 'webp' | null {
   if (bytes.length > 12 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'jpg'
