@@ -23,7 +23,9 @@ export const IpcChannels = {
   extractorProbeTab: 'extractor:probe-tab',
   extractorProbeTabAudio: 'extractor:probe-tab-audio',
   extractorProbeUrl: 'extractor:probe-url',
-  extractorAddFromProbe: 'extractor:add-from-probe'
+  extractorAddFromProbe: 'extractor:add-from-probe',
+  imagesScanTab: 'images:scan-tab',
+  imagesAdd: 'images:add'
 } as const
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels]

@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { BrowserApi, BrowserEvent } from '@shared/browser'
 import type { DownloadsApi, DownloadItemView } from '@shared/downloads'
 import type { ExtractorApi } from '@shared/extractor'
+import type { ImagesApi } from '@shared/images'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { VeloApi } from '@shared/types'
 
@@ -53,6 +54,15 @@ const extractor: ExtractorApi = {
     })
 }
 
+const images: ImagesApi = {
+  scanTab: (tabId) => ipcRenderer.invoke(IpcChannels.imagesScanTab, { tabId }),
+  addImages: (input) =>
+    ipcRenderer.invoke(IpcChannels.imagesAdd, {
+      scanId: input.scanId,
+      picks: input.picks.map((pick) => ({ imageId: pick.imageId, optionId: pick.optionId }))
+    })
+}
+
 // The ONLY surface the UI can reach. No raw ipcRenderer is ever exposed.
 const api: VeloApi = {
   getAppInfo: () => ipcRenderer.invoke(IpcChannels.appGetInfo),
@@ -61,7 +71,8 @@ const api: VeloApi = {
   setPageBounds: (bounds) => ipcRenderer.send(IpcChannels.layoutSetPageBounds, bounds),
   browser,
   downloads,
-  extractor
+  extractor,
+  images
 }
 
 contextBridge.exposeInMainWorld('velo', api)

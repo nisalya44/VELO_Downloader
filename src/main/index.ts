@@ -1,4 +1,4 @@
-import { app, dialog, Menu, session } from 'electron'
+import { app, dialog, Menu, nativeImage, session } from 'electron'
 import { BROWSER_PARTITION, createBrowserSession } from './browser/browserSession'
 import { TabManager } from './browser/TabManager'
 import { MediaDetectionCoordinator } from './media/MediaDetectionCoordinator'
@@ -26,6 +26,10 @@ import { createUniversalExecutor } from './downloads/createUniversalExecutor.ts'
 import { ExtractorService } from './extractor/ExtractorService.ts'
 import { resolveExtractor } from './extractor/binaries.ts'
 import { registerExtractorIpcHandlers } from './ipc/registerExtractorHandlers.ts'
+import { createImageExecutor } from './downloads/createImageExecutor.ts'
+import { ImageService } from './images/ImageService.ts'
+import { createImagePreviewMaker } from './images/imagePreview.ts'
+import { registerImageIpcHandlers } from './ipc/registerImageHandlers.ts'
 
 let appWindow: AppWindow | null = null
 let tabManager: TabManager | null = null
@@ -115,9 +119,7 @@ async function bootstrap(): Promise<void> {
 
   // Direct media files keep using the HTTP executor; YouTube, other sites and manifests use yt-dlp.
   // Captions are added after whichever engine saved the video.
-  const manager = new DownloadManager(
-    repository,
-    createCoverExecutor(createCaptionExecutor(createUniversalExecutor({
+  const mediaExecutor = createCoverExecutor(createCaptionExecutor(createUniversalExecutor({
       http: createHttpDownloadExecutor({ fileManager: downloadFileManager, fetch: robustFetch }),
       browser: createBrowserDownloadExecutor({ fileManager: downloadFileManager, broker: browserDownloads }),
       ffmpeg: createFfmpegDownloadExecutor({ fileManager: downloadFileManager, resolve: resolveTools }),
@@ -139,8 +141,23 @@ async function bootstrap(): Promise<void> {
       fetch: robustFetch,
       log: (message) => console.log(`[velo-cover] ${message}`)
     })
+
+  // Pictures from the image detection tool are handled first; every other download goes on to the chain above.
+  const manager = new DownloadManager(
+    repository,
+    createImageExecutor(mediaExecutor, {
+      fileManager: downloadFileManager,
+      resolve: resolveTools,
+      fetch: robustFetch,
+      log: (message) => console.log(`[velo-images] ${message}`)
+    })
   )
   const extractorService = new ExtractorService({ resolve: resolveTools, cacheDir: extractorCacheDir, fetch: robustFetch })
+  const imageService = new ImageService({
+    fetch: robustFetch,
+    ffmpegAvailable: () => resolveTools().ffmpegPath !== null,
+    makePreview: createImagePreviewMaker(nativeImage)
+  })
   downloadManager = manager
   await manager.initialize()
 
@@ -184,6 +201,7 @@ async function bootstrap(): Promise<void> {
   registerBrowserHandlers(appWindow, tabManager)
   registerDownloadIpcHandlers(appWindow, manager, mediaDetection, downloadFileManager)
   registerExtractorIpcHandlers(appWindow, tabManager, extractorService, manager)
+  registerImageIpcHandlers(appWindow, tabManager, imageService, manager)
   appWindow.open()
 }
 

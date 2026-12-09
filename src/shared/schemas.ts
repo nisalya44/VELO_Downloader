@@ -43,3 +43,20 @@ export const downloadActionRequestSchema = z.strictObject({
   action: z.enum(['pause', 'resume', 'cancel', 'retry', 'remove', 'open-file', 'open-folder']),
   id: z.string().min(1).max(128)
 })
+
+/** The renderer names a tab; the main process reads that tab's real page. */
+export const imageScanTabSchema = z.strictObject({ tabId: tabIdSchema })
+
+/** Pictures are chosen by the IDs of the last scan; the renderer never supplies an address. */
+export const imageAddRequestSchema = z.strictObject({
+  scanId: z.string().regex(/^[A-Za-z0-9-]{1,64}$/),
+  picks: z
+    .array(
+      z.strictObject({
+        imageId: z.string().regex(/^img-\d{1,3}$/),
+        optionId: z.string().regex(/^i-[a-z0-9]{1,8}$/)
+      })
+    )
+    .min(1)
+    .max(100)
+})

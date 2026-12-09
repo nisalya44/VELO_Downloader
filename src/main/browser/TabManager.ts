@@ -1,5 +1,6 @@
 import { PAGE_CAPTION_SCRIPT, parsePageCaptions, type PageCaption } from '../extractor/captions.ts'
 import { HTML5_MEDIA_ISOLATED_WORLD_ID } from '../media/html5MediaInspection.ts'
+import { PAGE_IMAGE_SCRIPT, PAGE_IMAGES_ISOLATED_WORLD_ID } from '../images/pageImages.ts'
 import { randomUUID } from 'node:crypto'
 import { app, WebContentsView, type Input, type Session, type WebContents } from 'electron'
 import { MAX_TABS, type BrowserEvent, type BrowserState, type TabState } from '@shared/browser'
@@ -378,6 +379,25 @@ export class TabManager {
       .listCaptionUrlsForMainProcess(tabId)
       .map((url) => ({ url, lang: null, label: null, mediaUrl: null }))
     return [...tracks, ...requested]
+  }
+
+  /**
+   * The pictures of the open page (images, responsive variants, background and poster pictures),
+   * read by a fixed script in an isolated world. The result is untrusted: the image service validates it.
+   * Main process only.
+   */
+  async getPageImagesForMainProcess(tabId: string): Promise<unknown> {
+    if (this.disposed) return []
+    const record = this.tabs.get(tabId)
+    if (!record || record.view === null || record.view.webContents.isDestroyed()) return []
+    try {
+      return await record.view.webContents.executeJavaScriptInIsolatedWorld(PAGE_IMAGES_ISOLATED_WORLD_ID, [
+        { code: PAGE_IMAGE_SCRIPT }
+      ])
+    } catch {
+      // The page is navigating or crashed: nothing to list right now.
+      return []
+    }
   }
 
   /** Records sanitized embedded-player activity for its owning tab. */

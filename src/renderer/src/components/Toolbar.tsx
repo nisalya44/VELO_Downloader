@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useTabsStore } from '../stores/tabsStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useUiStore } from '../stores/uiStore'
-import { ArrowLeftIcon, ArrowRightIcon, DownloadIcon, FilmIcon, HomeIcon, MusicIcon, ReloadIcon, SearchIcon, StopIcon } from './ui/Icons'
+import { ArrowLeftIcon, ArrowRightIcon, DownloadIcon, FilmIcon, HomeIcon, ImageIcon, MusicIcon, ReloadIcon, SearchIcon, StopIcon } from './ui/Icons'
 import { IconButton } from './ui/primitives'
 
 /**
@@ -28,6 +28,7 @@ export function Toolbar() {
   const detectionOpen = useUiStore((state) => state.detectionOpen)
   const detectionMode = useUiStore((state) => state.detectionMode)
   const toggleAudioDetection = useUiStore((state) => state.toggleAudioDetection)
+  const toggleImageDetection = useUiStore((state) => state.toggleImageDetection)
   const addressFocusRequest = useUiStore((state) => state.addressFocusRequest)
   const toggleDetection = useUiStore((state) => state.toggleDetection)
   const setView = useUiStore((state) => state.setView)
@@ -112,6 +113,9 @@ export function Toolbar() {
       </IconButton>
       <IconButton label="Audio detection" active={detectionOpen && detectionMode === 'audio'} onClick={toggleAudioDetection}>
         <MusicIcon />
+      </IconButton>
+      <IconButton label="Image detection" active={detectionOpen && detectionMode === 'image'} onClick={toggleImageDetection}>
+        <ImageIcon />
       </IconButton>
       <IconButton label="Downloads (Ctrl+J)" onClick={() => setView('downloads')}>
         <DownloadIcon />
