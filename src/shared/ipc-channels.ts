@@ -21,6 +21,7 @@ export const IpcChannels = {
   downloadsChanged: 'downloads:changed',
   extractorGetStatus: 'extractor:get-status',
   extractorProbeTab: 'extractor:probe-tab',
+  extractorProbeTabAudio: 'extractor:probe-tab-audio',
   extractorProbeUrl: 'extractor:probe-url',
   extractorAddFromProbe: 'extractor:add-from-probe'
 } as const

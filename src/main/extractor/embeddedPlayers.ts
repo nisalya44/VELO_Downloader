@@ -15,9 +15,12 @@ export interface ProbeCandidate {
   referer: string | null
   /** Where the address came from. Shown to the person so they can tell sources apart. */
   origin?: ProbeOrigin
+  /** Length the page's own player reported for this exact file. */
+  durationSeconds?: number | null
 }
 
 export interface DetectedMediaInput {
+  kind?: string
   url: string
   source: string
   container: string | null
@@ -47,6 +50,31 @@ export function detectedMediaCandidates(items: readonly DetectedMediaInput[], pa
     seen.add(url)
     result.push({ url, referer, origin: 'detected' })
     if (result.length >= MAX_DETECTED) break
+  }
+  return result
+}
+
+const MAX_AUDIO_DETECTED = 25
+
+/**
+ * Like detectedMediaCandidates, but for the audio list: every file matters (a page can hold a whole
+ * album), so audio files come first, then streams, then videos whose sound can be saved.
+ */
+export function audioMediaCandidates(items: readonly DetectedMediaInput[], pageUrl: string): ProbeCandidate[] {
+  const referer = refererFor(pageUrl)
+  const rank = (item: DetectedMediaInput): number =>
+    item.kind === 'audio' ? 0 : item.source === 'hls' || item.source === 'dash' ? 1 : 2
+  const seen = new Set<string>()
+  const result: ProbeCandidate[] = []
+  for (const item of [...items].sort((a, b) => rank(a) - rank(b))) {
+    const parsed = parse(item.url)
+    if (parsed === null) continue
+    parsed.hash = ''
+    const url = parsed.toString()
+    if (seen.has(url)) continue
+    seen.add(url)
+    result.push({ url, referer, origin: 'detected', durationSeconds: item.durationSeconds })
+    if (result.length >= MAX_AUDIO_DETECTED) break
   }
   return result
 }

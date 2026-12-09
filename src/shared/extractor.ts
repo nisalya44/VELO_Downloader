@@ -60,6 +60,11 @@ export interface ExtractorApi {
    * Returns every video found (the playing video, embedded players, the page), longest first.
    */
   probeTab(tabId: string): Promise<ExtractorProbeView[]>
+  /**
+   * Find every audio the tab can offer: audio files the page loaded, and the sound track of each
+   * video. Every result carries audio-only options.
+   */
+  probeTabAudio(tabId: string): Promise<ExtractorProbeView[]>
   /** Inspect a link the person typed or pasted into the trusted VELO UI. */
   probeUrl(url: string): Promise<ExtractorProbeView>
   addFromProbe(input: ExtractorAddRequest): Promise<DownloadItemView[]>

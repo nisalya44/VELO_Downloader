@@ -28,7 +28,8 @@ import {
 import { runProcess } from './ytdlpProcess.ts'
 
 const PROBE_TTL_MS = 15 * 60 * 1000
-const MAX_STORED_PROBES = 20
+// An audio scan can list up to 30 results at once, and each must stay downloadable.
+const MAX_STORED_PROBES = 60
 const PROBE_TIMEOUT_MS = 90_000
 const MAX_THUMBNAIL_BYTES = 250 * 1024
 const THUMBNAIL_TIMEOUT_MS = 8000
@@ -55,6 +56,37 @@ interface StoredProbe {
   options: ExtractorQualityOption[]
   /** Set for a plain media file that VELO downloads itself, without the extraction engine. */
   directExtension?: string
+}
+
+export type ProbeMode = 'video' | 'audio'
+
+const AUDIO_FILE_EXTENSIONS = new Set(['mp3', 'm4a', 'aac', 'wav', 'oga', 'ogg', 'opus', 'flac'])
+const NO_AUDIO_MESSAGE =
+  'No downloadable audio was found on this page. Start playing it, wait a few seconds, then scan again.'
+
+/** Choices for a plain media file in the audio list. */
+function directAudioOptions(extension: string, total: number | null): ExtractorQualityOption[] {
+  const convert = (id: 'a-m4a' | 'a-mp3', label: string): ExtractorQualityOption => ({
+    id,
+    kind: 'audio',
+    label,
+    detail: 'Converted with FFmpeg',
+    height: null,
+    estimatedBytes: null
+  })
+  if (!AUDIO_FILE_EXTENSIONS.has(extension)) {
+    // A video file: only its sound track is saved.
+    return [convert('a-m4a', 'Audio only (M4A)'), convert('a-mp3', 'Audio only (MP3)')]
+  }
+  const original: ExtractorQualityOption = {
+    id: 'a-direct',
+    kind: 'audio',
+    label: 'Original audio file',
+    detail: `${extension.toUpperCase()}${total !== null ? ` - ${formatBytes(total)}` : ''}`,
+    height: null,
+    estimatedBytes: total
+  }
+  return extension === 'mp3' ? [original] : [original, convert('a-mp3', 'Convert to MP3')]
 }
 
 function directExtensionOf(url: string): string | null {
@@ -227,7 +259,7 @@ export class ExtractorService {
    */
   async probeDirect(
     candidate: ProbeCandidate,
-    options: { signal?: AbortSignal; titleHint?: string | null; durationHint?: number | null } = {}
+    options: { signal?: AbortSignal; titleHint?: string | null; durationHint?: number | null; mode?: ProbeMode } = {}
   ): Promise<ExtractorProbeView> {
     const requestedUrl = normalizeExtractableUrl(candidate.url)
     const extension = directExtensionOf(requestedUrl)
@@ -280,6 +312,7 @@ export class ExtractorService {
       height: null,
       estimatedBytes: total
     }
+    const choices = options.mode === 'audio' ? directAudioOptions(extension, total) : [option]
 
     this.evictExpired()
     const probeId = this.createId()
@@ -289,10 +322,10 @@ export class ExtractorService {
       referer: candidate.referer,
       probe: video,
       thumbnailUrl: null,
-      options: [option],
+      options: choices,
       directExtension: extension
     })
-    return this.toView(probeId, candidate.origin ?? 'detected', video, null, [option])
+    return this.toView(probeId, candidate.origin ?? 'detected', video, null, choices)
   }
 
   /**
@@ -302,8 +335,9 @@ export class ExtractorService {
    */
   async probeAll(
     candidates: readonly ProbeCandidate[],
-    options: { signal?: AbortSignal; titleHint?: string | null; durationHint?: number | null } = {}
+    options: { signal?: AbortSignal; titleHint?: string | null; durationHint?: number | null; mode?: ProbeMode } = {}
   ): Promise<ExtractorProbeView[]> {
+    const audio = options.mode === 'audio'
     const unique: ProbeCandidate[] = []
     const seen = new Set<string>()
     for (const candidate of candidates) {
@@ -316,6 +350,9 @@ export class ExtractorService {
     const views: Array<ExtractorProbeView | null> = new Array(unique.length).fill(null)
     let best: Error | null = null
     let next = 0
+    // With several files on a page, each needs its own file name or they all look the same.
+    const severalFiles = unique.filter((candidate) => candidate.origin === 'detected' && directExtensionOf(candidate.url) !== null).length > 1
+    const directIds = new Set<string>()
     const worker = async (): Promise<void> => {
       while (next < unique.length) {
         const index = next++
@@ -329,9 +366,11 @@ export class ExtractorService {
             try {
               direct = await this.probeDirect(candidate, {
                 signal: options.signal,
-                titleHint: options.titleHint ?? null,
-                durationHint: options.durationHint ?? null
+                titleHint: audio && severalFiles ? null : options.titleHint ?? null,
+                durationHint: audio ? candidate.durationSeconds ?? null : options.durationHint ?? null,
+                mode: options.mode
               })
+              if (audio) directIds.add(direct.probeId)
             } catch (directError) {
               directFailure = directError instanceof Error ? directError : new Error(String(directError))
               console.log(`[velo-extractor] direct check failed: ${directFailure.message}`)
@@ -346,8 +385,9 @@ export class ExtractorService {
                 referer: candidate.referer,
                 origin: candidate.origin ?? 'link',
                 titleHint: options.titleHint ?? null,
-                durationHint: options.durationHint ?? null
+                durationHint: audio && severalFiles ? candidate.durationSeconds ?? null : options.durationHint ?? null
               })
+              if (audio) views[index] = this.keepAudioOnly(views[index] as ExtractorProbeView)
             } catch (engineError) {
               // The direct check's reason (for example "HTTP 403") is clearer than a generic engine error.
               throw directFailure ?? engineError
@@ -370,12 +410,19 @@ export class ExtractorService {
     const taken = new Set<string>()
     const found = views.filter((view): view is ExtractorProbeView => {
       if (view === null) return false
+      // Separate audio files are separate results, even when name and length match.
+      if (directIds.has(view.probeId)) return true
+      // On an ordinary site the page "playlist" is only those same files again.
+      if (directIds.size > 0 && view.origin === 'page' && view.kind === 'playlist' && view.site === 'Generic') return false
       const key = `${view.kind}|${view.title}|${view.durationSeconds ?? ''}`
       if (taken.has(key)) return false
       taken.add(key)
       return true
     })
-    if (found.length === 0) throw best ?? new Error('Open a web page in this tab first.')
+    if (found.length === 0) {
+      if (audio && (best as Error | null)?.message === UNSUPPORTED_URL_MESSAGE) throw new Error(NO_AUDIO_MESSAGE)
+      throw best ?? new Error('Open a web page in this tab first.')
+    }
 
     // Longest first, so the full movie comes before a trailer. Unknown lengths go last;
     // ties keep the order the candidates were given in.
@@ -394,8 +441,11 @@ export class ExtractorService {
     if (!option) throw new Error('That quality is not available. Check the link again.')
 
     const createdAt = this.now()
+    const keepOriginal = option.id === 'v-direct' || option.id === 'a-direct'
     const container =
-      stored.directExtension ?? (option.kind === 'audio' ? (option.id === 'a-mp3' ? 'mp3' : 'm4a') : 'mp4')
+      keepOriginal && stored.directExtension !== undefined
+        ? stored.directExtension
+        : option.kind === 'audio' ? (option.id === 'a-mp3' ? 'mp3' : 'm4a') : 'mp4'
     const resolution = option.kind === 'video' && option.height !== null ? `${option.height}p` : null
 
     const records: DownloadRecord[] = []
@@ -430,6 +480,14 @@ export class ExtractorService {
 
     this.probes.delete(probeId)
     return records
+  }
+
+  /** Narrows a checked video (or playlist) to its sound choices. */
+  private keepAudioOnly(view: ExtractorProbeView): ExtractorProbeView {
+    const options = view.options.filter((option) => option.kind === 'audio')
+    const stored = this.probes.get(view.probeId)
+    if (stored) stored.options = options
+    return { ...view, options: options.map((option) => ({ ...option })) }
   }
 
   private buildRecord(input: {

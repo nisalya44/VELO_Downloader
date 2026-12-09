@@ -10,7 +10,7 @@ import {
 import type { AppWindow } from '../window/AppWindow'
 import type { TabManager } from '../browser/TabManager'
 import type { DownloadManager } from '../downloads/DownloadManager.ts'
-import { detectedMediaCandidates, embeddedPlayerCandidates } from '../extractor/embeddedPlayers.ts'
+import { audioMediaCandidates, detectedMediaCandidates, embeddedPlayerCandidates } from '../extractor/embeddedPlayers.ts'
 import type { ExtractorService } from '../extractor/ExtractorService.ts'
 
 function isTrustedSender(appWindow: AppWindow, event: IpcMainInvokeEvent): boolean {
@@ -65,6 +65,26 @@ export function registerExtractorIpcHandlers(
       }
       throw error
     }
+  })
+
+  ipcMain.handle(IpcChannels.extractorProbeTabAudio, async (event, payload: unknown): Promise<ExtractorProbeView[]> => {
+    if (!isTrustedSender(appWindow, event)) throw new Error('Untrusted IPC sender')
+    const parsed = extractorProbeTabSchema.safeParse(payload)
+    if (!parsed.success) throw new Error('Invalid request.')
+
+    const url = tabs.getPageUrlForMainProcess(parsed.data.tabId)
+    if (url === null) throw new Error('Open a web page in this tab first.')
+
+    const detected = audioMediaCandidates(tabs.getDetectedMediaForMainProcess(parsed.data.tabId), url)
+    const embedded = embeddedPlayerCandidates(tabs.getEmbeddedFrameUrlsForMainProcess(parsed.data.tabId), url)
+    return service.probeAll(
+      [...detected, ...embedded, { url, referer: null, origin: 'page' }],
+      {
+        mode: 'audio',
+        titleHint: tabs.getPageTitleForMainProcess(parsed.data.tabId),
+        durationHint: tabs.getPlayerDurationForMainProcess(parsed.data.tabId)
+      }
+    )
   })
 
   ipcMain.handle(IpcChannels.extractorProbeUrl, async (event, payload: unknown): Promise<ExtractorProbeView> => {
