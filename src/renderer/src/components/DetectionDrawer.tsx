@@ -166,7 +166,7 @@ export function DetectionDrawer() {
         ) : (
           <>
         {/* Pinned area: its position never changes while new detections arrive. */}
-        <div className="max-h-[50%] shrink-0 space-y-3 overflow-y-auto border-b border-velo-border p-4">
+        <div className="max-h-[50%] min-w-0 shrink-0 space-y-3 overflow-x-hidden overflow-y-auto border-b border-velo-border p-4">
           <p className="truncate text-xs text-velo-muted">
             Current tab:{' '}
             <span className="text-velo-text">
@@ -185,7 +185,7 @@ export function DetectionDrawer() {
         </div>
 
         {/* Scrolling area: only the detected list lives here. */}
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+        <div className="min-h-0 min-w-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto p-4">
           <h3 className="text-[11px] font-medium tracking-wider text-velo-muted uppercase">
             Detected media ({detectionCount})
           </h3>

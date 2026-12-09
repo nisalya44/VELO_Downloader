@@ -1,4 +1,4 @@
-import { readdir, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join, parse } from 'node:path'
 import type { DownloadExecutionContext, DownloadExecutionResult, DownloadExecutor } from './DownloadManager.ts'
 import type { DownloadFileManager } from './DownloadFileManager.ts'
@@ -9,6 +9,7 @@ import { extractorEnvironment } from '../extractor/binaries.ts'
 import { DIRECT_MEDIA_EXTENSIONS } from './createMediaDownloadRecord.ts'
 import { imageFormatOf, MAX_THUMBNAIL_FILE_BYTES, readCover, readThumbnailOnly } from '../extractor/thumbnails.ts'
 import { runProcess, type RunProcessOptions, type RunProcessResult } from '../extractor/ytdlpProcess.ts'
+import { failureHint, remuxTimeoutMs, replaceFile, savedNoun, STOPPED_NOTE } from './postProcessing.ts'
 
 export interface CoverExecutorOptions {
   fileManager: DownloadFileManager
@@ -53,6 +54,8 @@ export function createCoverExecutor(inner: DownloadExecutor, options: CoverExecu
     // Audio taken from a playlist or from YouTube Music often has no picture listed on the page.
     // The cover is then looked up from the video itself, so every file gets one the same way.
     const cover = readCover(record.sourceUrl)
+    // Already stopped while the captions were being added: nothing more to try, and nothing to blame.
+    if (context.signal.aborted) return { ...result, published: true, warning: result.warning ?? STOPPED_NOTE }
     try {
       const added = await addCover(result.filePath, record, cover, context, options)
       if (added === null) return result
@@ -64,10 +67,12 @@ export function createCoverExecutor(inner: DownloadExecutor, options: CoverExecu
         ...(added.preview !== null && record.thumbnailUrl === null ? { thumbnailUrl: added.preview } : {})
       }
     } catch (error) {
+      // Cancel, pause or closing the app stopped this step. The file is fine; do not report a thumbnail problem.
+      if (context.signal.aborted) return { ...result, published: true, warning: result.warning ?? STOPPED_NOTE }
       options.log?.(`cover failed: ${error instanceof Error ? error.message : String(error)}`)
       // Only worth a warning when the page did promise a picture.
       if (cover === null) return result
-      const note = 'The file was saved, but its thumbnail could not be added.'
+      const note = `The ${savedNoun(extension)} was saved, but its thumbnail could not be added${failureHint(error)}.`
       return { ...result, published: true, warning: result.warning ? `${result.warning} ${note}` : note }
     }
   }
@@ -241,7 +246,9 @@ async function addCover(
     if (coverUrl === null) return null
     throw new Error('FFmpeg is not available')
   }
-  const signal = AbortSignal.any([context.signal, AbortSignal.timeout(COVER_TIMEOUT_MS)])
+  // Re-writing a big video takes longer than a small one, so the limit grows with the file.
+  const mediaSize = await stat(media).then((info) => info.size, () => 0)
+  const signal = AbortSignal.any([context.signal, AbortSignal.timeout(remuxTimeoutMs(COVER_TIMEOUT_MS, mediaSize))])
   const scratchOwner = `${media}.part`
   const workDir = await options.fileManager.prepareWorkDirectory(scratchOwner)
   const run = options.run ?? runProcess
@@ -277,8 +284,9 @@ async function addCover(
     if (outcome.exitCode !== 0 || outcome.aborted) throw new Error(outcome.stderrTail.slice(-200) || 'FFmpeg failed')
     const size = (await stat(output)).size
     if (size === 0) throw new Error('empty result')
-    // The original is replaced only after FFmpeg has produced a complete file.
-    await rename(output, media)
+    // The original is replaced only after FFmpeg has produced a complete file. A virus scanner or player can
+    // hold it for a moment on Windows, so the swap is retried before giving up.
+    await replaceFile(output, media, { signal })
     return { size, preview }
   } finally {
     await options.fileManager.removeWorkDirectory(scratchOwner).catch(() => undefined)

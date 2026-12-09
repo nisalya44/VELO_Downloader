@@ -1,5 +1,5 @@
 import { constants as fsConstants } from 'node:fs'
-import { copyFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
+import { copyFile, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
 import { dirname, join, parse } from 'node:path'
 import type { DownloadExecutionContext, DownloadExecutionResult, DownloadExecutor } from './DownloadManager.ts'
 import type { DownloadFileManager } from './DownloadFileManager.ts'
@@ -9,6 +9,7 @@ import { extractorEnvironment, type ResolvedExtractor } from '../extractor/binar
 import { readCaptions, type CaptionTrack } from '../extractor/captions.ts'
 import { buildCaptionArguments, splitReferer } from '../extractor/ytdlp.ts'
 import { runProcess, type RunProcessOptions, type RunProcessResult } from '../extractor/ytdlpProcess.ts'
+import { failureHint, remuxTimeoutMs, replaceFile, savedNoun, STOPPED_NOTE } from './postProcessing.ts'
 
 export interface CaptionExecutorOptions {
   fileManager: DownloadFileManager
@@ -20,10 +21,17 @@ export interface CaptionExecutorOptions {
   log?: (message: string) => void
   /** Injectable for tests. */
   sleep?: (ms: number) => Promise<void>
+  /** Time allowed for site captions per download, waiting in line included. Tests shorten it. */
+  stageBudgetMs?: number
 }
 
 const MAX_CAPTION_BYTES = 5 * 1024 * 1024
 const CAPTION_TIMEOUT_MS = 120_000
+/**
+ * The most time one download spends getting site captions, waiting in line and cooling down included.
+ * Without a limit a file that is already saved sat at "Merging 100%" for minutes behind other requests.
+ */
+const CAPTION_STAGE_BUDGET_MS = 90_000
 const RATE_LIMITED = /HTTP Error 429|Too Many Requests/i
 /** Pause between two caption requests, and the first/longest pause after the site says "too many". */
 const REQUEST_GAP_MS = 4000
@@ -45,11 +53,14 @@ class CaptionThrottle {
   async run<T>(signal: AbortSignal, options: CaptionExecutorOptions, task: () => Promise<T>): Promise<T> {
     const previous = this.tail
     let release: () => void = () => undefined
-    this.tail = new Promise<void>((resolve) => {
+    const mine = new Promise<void>((resolve) => {
       release = resolve
     })
+    // The next caller waits for everyone before this one and for this one, even if this one stops waiting early.
+    this.tail = Promise.all([previous, mine]).then(() => undefined)
     try {
-      await previous
+      // Stopping (or running out of time) works while still waiting in line, not only once it is this one's turn.
+      await untilOrAborted(previous, signal)
       signal.throwIfAborted()
       const wait = this.nextAt - Date.now()
       if (wait > 0) await sleepFor(wait, signal, options)
@@ -77,6 +88,23 @@ function throttleFor(options: CaptionExecutorOptions): CaptionThrottle {
   return throttle
 }
 
+function abortReason(signal: AbortSignal): Error {
+  return signal.reason instanceof Error ? signal.reason : new Error('Download stopped.')
+}
+
+/** Resolves with the promise, or rejects as soon as the signal aborts. */
+function untilOrAborted(promise: Promise<void>, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.reject(abortReason(signal))
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = (): void => reject(abortReason(signal))
+    signal.addEventListener('abort', onAbort, { once: true })
+    void promise.then(() => {
+      signal.removeEventListener('abort', onAbort)
+      resolve()
+    })
+  })
+}
+
 /** Waits, and stops waiting at once when the download is paused or cancelled. */
 async function sleepFor(ms: number, signal: AbortSignal, options: CaptionExecutorOptions): Promise<void> {
   if (options.sleep !== undefined) {
@@ -91,15 +119,15 @@ async function sleepFor(ms: number, signal: AbortSignal, options: CaptionExecuto
     }, ms)
     const onAbort = (): void => {
       clearTimeout(timer)
-      reject(signal.reason instanceof Error ? signal.reason : new Error('Download stopped.'))
+      reject(abortReason(signal))
     }
     if (signal.aborted) onAbort()
     else signal.addEventListener('abort', onAbort, { once: true })
   })
 }
 
-const workSignal = (context: DownloadExecutionContext): AbortSignal =>
-  AbortSignal.any([context.signal, AbortSignal.timeout(CAPTION_TIMEOUT_MS)])
+const workSignal = (context: DownloadExecutionContext, sizeBytes?: number | null): AbortSignal =>
+  AbortSignal.any([context.signal, AbortSignal.timeout(remuxTimeoutMs(CAPTION_TIMEOUT_MS, sizeBytes))])
 
 interface Fetched {
   track: CaptionTrack
@@ -122,8 +150,15 @@ export function createCaptionExecutor(inner: DownloadExecutor, options: CaptionE
     try {
       return await addCaptions(record, tracks, result, context, options)
     } catch (error) {
+      // Cancel, pause or closing the app stopped the extras. The file is fine, so say that plainly
+      // instead of blaming the captions.
+      if (context.signal.aborted) return { ...result, published: true, warning: result.warning ?? STOPPED_NOTE }
       options.log?.(`captions failed: ${error instanceof Error ? error.message : String(error)}`)
-      return { ...result, published: true, warning: 'The video was saved, but its captions could not be added.' }
+      return {
+        ...result,
+        published: true,
+        warning: `The ${savedNoun(parse(result.filePath).ext)} was saved, but its captions could not be added${failureHint(error)}.`
+      }
     }
   }
 }
@@ -188,8 +223,8 @@ async function addCaptions(
     })
 
     const siteCaptions = await fetchSiteCaptions(record, tracks, workDir, context.signal, options)
-    // Fresh time limit: the line for site captions can be long.
-    const signal = workSignal(context)
+    // Fresh time limit: the line for site captions can be long. Re-writing a big video takes longer.
+    const signal = workSignal(context, result.receivedBytes)
     const fetched = [...siteCaptions, ...(await fetchFileCaptions(tracks, workDir, signal, options))].sort((a, b) => tracks.indexOf(a.track) - tracks.indexOf(b.track))
 
     // "Name.srt" is what every player picks up by itself; further languages carry their code.
@@ -210,7 +245,7 @@ async function addCaptions(
       published: true,
       warning:
         missing > 0
-          ? `The video was saved, but ${missing} of ${tracks.length} captions could not be downloaded (${failed.map((track) => track.label).join(', ')}). ${limited ? 'The site is limiting caption requests, so wait a few minutes before retrying.' : 'The site may be limiting requests; try again in a few minutes.'}`
+          ? `The ${savedNoun(parse(video).ext)} was saved, but ${missing} of ${tracks.length} captions could not be downloaded (${failed.map((track) => track.label).join(', ')}). ${limited ? 'The site is limiting caption requests, so wait a few minutes before retrying.' : 'The site may be limiting requests; try again in a few minutes.'}`
           : null
     }
   } finally {
@@ -230,21 +265,32 @@ async function fetchSiteCaptions(
   if (wanted.length === 0 || tools.ytDlpPath === null) return []
   const got = new Map<CaptionTrack, Fetched>()
   const throttle = throttleFor(options)
+  // Waiting in line and cooling down count against one time budget. Stopping the download still ends it at once.
+  const budgeted = AbortSignal.any([signal, AbortSignal.timeout(options.stageBudgetMs ?? CAPTION_STAGE_BUDGET_MS)])
   // Sites rate-limit caption requests (HTTP 429). The runs share one line with growing pauses, and
   // the tracks that are still missing are asked for again, but only when the site said "too many".
   for (let pass = 0; pass < 3 && got.size < wanted.length; pass += 1) {
     const missing = wanted.filter((track) => !got.has(track))
-    const { fetched, rateLimited } = await throttle.run(signal, options, async () => {
-      let outcome: { fetched: Fetched[]; rateLimited: boolean } | null = null
-      try {
-        outcome = await runSiteCaptions(record, missing, workDir, signal, options)
-      } finally {
-        throttle.finished(outcome?.rateLimited ?? false)
-      }
-      return outcome
-    })
-    for (const item of fetched) got.set(item.track, item)
-    if (!rateLimited) break
+    let step: { fetched: Fetched[]; rateLimited: boolean }
+    try {
+      step = await throttle.run(budgeted, options, async () => {
+        let outcome: { fetched: Fetched[]; rateLimited: boolean } | null = null
+        try {
+          outcome = await runSiteCaptions(record, missing, workDir, budgeted, options)
+        } finally {
+          throttle.finished(outcome?.rateLimited ?? false)
+        }
+        return outcome
+      })
+    } catch (error) {
+      if (signal.aborted) throw error
+      // Out of time, not stopped: keep what was fetched. The missing ones are reported as a warning.
+      options.log?.('captions: gave up waiting for the site')
+      throttle.limited ||= got.size < wanted.length
+      break
+    }
+    for (const item of step.fetched) got.set(item.track, item)
+    if (!step.rateLimited) break
   }
   return [...got.values()]
 }
@@ -344,14 +390,26 @@ async function toSrt(
 /** Copies a caption beside the video without ever replacing a file that is already there. */
 async function publish(from: string, base: string): Promise<void> {
   for (let attempt = 0; attempt < 100; attempt += 1) {
+    const target = `${base}${attempt === 0 ? '' : ` (${attempt})`}.srt`
     try {
-      await copyFile(from, `${base}${attempt === 0 ? '' : ` (${attempt})`}.srt`, fsConstants.COPYFILE_EXCL)
+      await copyFile(from, target, fsConstants.COPYFILE_EXCL)
       return
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+      // The very same caption is already there (an earlier run of this download): nothing more to save.
+      if (await sameContent(from, target)) return
     }
   }
   throw new Error('Unable to save the caption file.')
+}
+
+async function sameContent(a: string, b: string): Promise<boolean> {
+  try {
+    const [first, second] = await Promise.all([readFile(a), readFile(b)])
+    return first.equals(second)
+  } catch {
+    return false
+  }
 }
 
 const SUBTITLE_CODECS: Record<string, string> = { '.mp4': 'mov_text', '.m4v': 'mov_text', '.mov': 'mov_text', '.webm': 'webvtt' }
@@ -397,7 +455,8 @@ async function embed(
       return false
     }
     if ((await stat(output)).size === 0) return false
-    await rename(output, video)
+    // A virus scanner or player can hold the video for a moment on Windows, so the swap is retried.
+    await replaceFile(output, video, { signal })
     return true
   } catch (error) {
     // For example the video is open in a player. The .srt files are already saved.

@@ -187,12 +187,14 @@ test('resolveExtractor prefers env, then the bundled folder, then PATH', () => {
   const present = new Set([
     '/app/bin/yt-dlp', '/app/bin/ffmpeg', '/usr/bin/node', '/opt/electron', '/custom/yt-dlp'
   ])
-  const base = { platform: 'linux' as const, isFile: (path: string) => present.has(path) }
+  // path.join uses "\\" on a Windows host, so compare with the separators normalised.
+  const slashes = (path: string | null | undefined): string | null => (path ?? null)?.replaceAll('\\', '/') ?? null
+  const base = { platform: 'linux' as const, isFile: (path: string) => present.has(slashes(path) ?? '') }
 
   const bundled = resolveExtractor({ ...base, binDir: '/app/bin', env: { PATH: '/usr/bin' }, electronExecPath: '/opt/electron' })
-  assert.equal(bundled.ytDlpPath, '/app/bin/yt-dlp')
-  assert.equal(bundled.ffmpegPath, '/app/bin/ffmpeg')
-  assert.deepEqual(bundled.jsRuntime, { kind: 'node', path: '/usr/bin/node' })
+  assert.equal(slashes(bundled.ytDlpPath), '/app/bin/yt-dlp')
+  assert.equal(slashes(bundled.ffmpegPath), '/app/bin/ffmpeg')
+  assert.deepEqual(bundled.jsRuntime && { ...bundled.jsRuntime, path: slashes(bundled.jsRuntime.path) }, { kind: 'node', path: '/usr/bin/node' })
 
   const overridden = resolveExtractor({ ...base, binDir: '/app/bin', env: { PATH: '/usr/bin', VELO_YTDLP_PATH: '/custom/yt-dlp' } })
   assert.equal(overridden.ytDlpPath, '/custom/yt-dlp')

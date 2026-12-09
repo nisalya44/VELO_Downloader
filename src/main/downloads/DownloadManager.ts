@@ -1,3 +1,4 @@
+import { basename } from 'node:path'
 import { DownloadQueue } from './DownloadQueue.ts'
 import {
   normalizeInterruptedDownloads,
@@ -418,6 +419,8 @@ export class DownloadManager {
       await this.updateRecord({
         ...current,
         filePath: result.filePath,
+        // The saved file may carry a number ("Name (1).mp4") when the name was already taken; show that name.
+        fileName: basename(result.filePath) || current.fileName,
         partialPath: result.partialPath === undefined ? current.partialPath : result.partialPath,
         receivedBytes: result.receivedBytes ?? current.receivedBytes,
         totalBytes: result.totalBytes === undefined ? current.totalBytes : result.totalBytes,
@@ -487,7 +490,12 @@ export class DownloadManager {
     const next: DownloadRecord = {
       ...current,
       status: update.phase ?? current.status,
-      fileName: update.fileName === undefined ? current.fileName : update.fileName,
+      fileName:
+        update.fileName !== undefined
+          ? update.fileName
+          : update.filePath !== undefined
+            ? basename(update.filePath) || current.fileName
+            : current.fileName,
       container: update.container === undefined ? current.container : update.container,
       filePath: update.filePath === undefined ? current.filePath : update.filePath,
       partialPath: update.partialPath === undefined ? current.partialPath : update.partialPath,

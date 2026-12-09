@@ -6,6 +6,7 @@ import {
   mkdir,
   open,
   realpath,
+  rename,
   rm,
   unlink
 } from 'node:fs/promises'
@@ -75,7 +76,9 @@ export class DownloadFileManager {
       await this.assertRegularFileOrMissing(paths.partialPath)
 
       if (await this.pathExists(paths.filePath)) {
-        throw new Error('The saved download destination already exists; refusing to overwrite it.')
+        // The saved name has been taken since: another download of the same video finished, or a copy was
+        // put there. Never overwrite it. Carry on under the next free "Name (1)", "Name (2)"... instead.
+        return this.moveToFreeName(root, paths)
       }
 
       try {
@@ -91,11 +94,13 @@ export class DownloadFileManager {
 
     const safeName = sanitizeDownloadFileName(fileName)
     const parsed = path.parse(safeName)
+    // Counted from the plain name, so a taken "Name (1)" becomes "Name (2)", not "Name (1) (1)".
+    const base = numberedBase(parsed.name)
 
     for (let attempt = 0; attempt < this.maxNameAttempts; attempt += 1) {
       const candidateName = attempt === 0
         ? safeName
-        : `${parsed.name} (${attempt})${parsed.ext}`
+        : numberedName(base, parsed.ext, attempt)
       const filePath = path.join(root, candidateName)
       const partialPath = `${filePath}.part`
 
@@ -163,10 +168,12 @@ export class DownloadFileManager {
     }
 
     const parsed = path.parse(safeFinal)
+    // Counted from the plain name, so "Name (1)" that is taken becomes "Name (2)", not "Name (1) (1)".
+    const base = numberedBase(parsed.name)
     for (let attempt = 0; attempt < this.maxNameAttempts; attempt += 1) {
       const targetPath = attempt === 0
         ? safeFinal
-        : path.join(root, `${parsed.name} (${attempt})${parsed.ext}`)
+        : path.join(root, numberedName(base, parsed.ext, attempt))
 
       try {
         await link(safePartial, targetPath)
@@ -311,6 +318,44 @@ export class DownloadFileManager {
     return resolved
   }
 
+  /**
+   * Picks the next free numbered name for a download whose saved name is now taken. A partial file that
+   * already holds data (and the extraction scratch folder beside it) moves along, so a resumable
+   * download keeps its progress. Nothing is ever replaced.
+   */
+  private async moveToFreeName(root: string, current: DownloadFilePaths): Promise<DownloadFilePaths> {
+    const parsed = path.parse(current.filePath)
+    const base = numberedBase(parsed.name)
+
+    for (let attempt = 0; attempt < this.maxNameAttempts; attempt += 1) {
+      const filePath = path.join(root, numberedName(base, parsed.ext, attempt))
+      const partialPath = `${filePath}.part`
+      if (filePath === current.filePath) continue
+      if (await this.pathExists(filePath)) continue
+
+      try {
+        if (await this.pathExists(current.partialPath)) {
+          await moveWithoutReplacing(current.partialPath, partialPath)
+          const oldWork = workDirectoryPath(root, current.partialPath)
+          const newWork = workDirectoryPath(root, partialPath)
+          if ((await this.pathExists(oldWork)) && !(await this.pathExists(newWork))) {
+            await rename(oldWork, newWork).catch(() => undefined)
+          }
+        } else {
+          const handle = await open(partialPath, 'wx', 0o600)
+          await handle.close()
+        }
+        return { filePath, partialPath }
+      } catch (error) {
+        // Another download claimed this name a moment ago: try the next one.
+        if (isNodeError(error, 'EEXIST')) continue
+        throw error
+      }
+    }
+
+    throw new Error('Unable to allocate a unique download filename.')
+  }
+
   private async assertRegularFileOrMissing(filePath: string): Promise<void> {
     try {
       const info = await lstat(filePath)
@@ -341,6 +386,27 @@ export class DownloadFileManager {
 function workDirectoryPath(root: string, safePartial: string): string {
   const digest = createHash('sha1').update(path.basename(safePartial)).digest('hex').slice(0, 12)
   return path.join(root, `${digest}.work`)
+}
+
+/** "Name (3)" -> "Name": the plain name that numbered copies are counted from. */
+function numberedBase(name: string): string {
+  return name.replace(/ \(\d+\)$/, '') || name
+}
+
+/** Attempt 0 is the plain name; later attempts read "Name (1)", "Name (2)"... like Windows does. */
+function numberedName(base: string, extension: string, attempt: number): string {
+  return attempt === 0 ? `${base}${extension}` : `${base} (${attempt})${extension}`
+}
+
+/** Hard-links the file to its new name (which fails with EEXIST rather than replacing), then drops the old name. */
+async function moveWithoutReplacing(from: string, to: string): Promise<void> {
+  try {
+    await link(from, to)
+  } catch (error) {
+    if (!isLinkUnsupported(error)) throw error
+    await copyFile(from, to, fsConstants.COPYFILE_EXCL)
+  }
+  await unlink(from)
 }
 
 /** Sanitize an untrusted media filename into a safe single Windows-compatible filename. */
