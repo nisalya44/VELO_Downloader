@@ -10,7 +10,7 @@ import {
 import type { AppWindow } from '../window/AppWindow'
 import type { TabManager } from '../browser/TabManager'
 import type { DownloadManager } from '../downloads/DownloadManager.ts'
-import { audioMediaCandidates, detectedMediaCandidates, embeddedPlayerCandidates } from '../extractor/embeddedPlayers.ts'
+import { audioMediaCandidates, detectedMediaCandidates, embeddedPlayerCandidates, refererFor } from '../extractor/embeddedPlayers.ts'
 import type { ExtractorService } from '../extractor/ExtractorService.ts'
 
 function isTrustedSender(appWindow: AppWindow, event: IpcMainInvokeEvent): boolean {
@@ -53,7 +53,11 @@ export function registerExtractorIpcHandlers(
     try {
       return await service.probeAll(
         [...detected, ...embedded, { url, referer: null, origin: 'page' }],
-        { titleHint: tabs.getPageTitleForMainProcess(parsed.data.tabId), durationHint: playerSeconds }
+        {
+          titleHint: tabs.getPageTitleForMainProcess(parsed.data.tabId),
+          durationHint: playerSeconds,
+          pageCaptions: { items: await tabs.getPageCaptionsForMainProcess(parsed.data.tabId), referer: refererFor(url) }
+        }
       )
     } catch (error) {
       console.log(`[velo-extractor] failed: ${error instanceof Error ? error.message : String(error)}`)
@@ -99,7 +103,7 @@ export function registerExtractorIpcHandlers(
     const parsed = extractorAddRequestSchema.safeParse(payload)
     if (!parsed.success) throw new Error('Invalid download request.')
 
-    const records = service.createRecords(parsed.data.probeId, parsed.data.optionId)
+    const records = service.createRecords(parsed.data.probeId, parsed.data.optionId, parsed.data.captionIds)
     const added: DownloadItemView[] = []
     for (const record of records) added.push(await manager.add(record))
     return added

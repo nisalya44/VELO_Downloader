@@ -166,6 +166,33 @@ export interface ProbeArgumentOptions extends CommonArgumentOptions {
   url: string
 }
 
+/** Downloads only the captions, converted to SRT, as "media.<language>.srt". */
+export function buildCaptionArguments(
+  options: CommonArgumentOptions & { url: string; languages: string[]; workDir: string }
+): string[] {
+  return [
+    ...commonArguments(options),
+    '--skip-download',
+    // YouTube answers quick repeated caption requests with HTTP 429.
+    '--sleep-subtitles',
+    '2',
+    '--write-subs',
+    '--write-auto-subs',
+    '--sub-langs',
+    options.languages.join(','),
+    '--sub-format',
+    'srt/vtt/best',
+    '--convert-subs',
+    'srt',
+    '-P',
+    options.workDir,
+    '-o',
+    `${OUTPUT_BASENAME}.%(ext)s`,
+    '--',
+    options.url
+  ]
+}
+
 /** Metadata-only run. --flat-playlist keeps playlist inspection fast. */
 export function buildProbeArguments(options: ProbeArgumentOptions): string[] {
   return [

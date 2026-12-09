@@ -18,6 +18,7 @@ import {
   type PlaylistEntry
 } from './extractorInfo.ts'
 import type { ProbeCandidate, ProbeOrigin } from './embeddedPlayers.ts'
+import { mergeCaptions, withCaptions, type CaptionTrack, type PageCaption } from './captions.ts'
 import {
   buildProbeArguments,
   ENGINE_MISSING_MESSAGE,
@@ -57,6 +58,9 @@ interface StoredProbe {
   /** Set for a plain media file that VELO downloads itself, without the extraction engine. */
   directExtension?: string
 }
+
+/** Option ID for saving only the chosen captions. */
+export const CAPTIONS_ONLY = 's-only'
 
 export type ProbeMode = 'video' | 'audio'
 
@@ -335,7 +339,14 @@ export class ExtractorService {
    */
   async probeAll(
     candidates: readonly ProbeCandidate[],
-    options: { signal?: AbortSignal; titleHint?: string | null; durationHint?: number | null; mode?: ProbeMode } = {}
+    options: {
+      signal?: AbortSignal
+      titleHint?: string | null
+      durationHint?: number | null
+      mode?: ProbeMode
+      /** Caption files the open page uses, and that page's address. */
+      pageCaptions?: { items: readonly PageCaption[]; referer: string | null }
+    } = {}
   ): Promise<ExtractorProbeView[]> {
     const audio = options.mode === 'audio'
     const unique: ProbeCandidate[] = []
@@ -393,6 +404,10 @@ export class ExtractorService {
               throw directFailure ?? engineError
             }
           }
+          const view = views[index]
+          if (view && options.pageCaptions && (view.origin === 'detected' || view.origin === 'page')) {
+            views[index] = this.addPageCaptions(view, options.pageCaptions)
+          }
           console.log(`[velo-extractor] ok (${candidate.origin ?? 'link'}): ${candidate.url.split('?')[0]} -> ${views[index]?.title} ${views[index]?.durationSeconds ?? '?'}s`)
         } catch (error) {
           const failure = error instanceof Error ? error : new Error(String(error))
@@ -433,10 +448,11 @@ export class ExtractorService {
   }
 
   /** Builds queue-ready records for the chosen quality. The probe is consumed. */
-  createRecords(probeId: string, optionId: string): DownloadRecord[] {
+  createRecords(probeId: string, optionId: string, captionIds: readonly string[] = []): DownloadRecord[] {
     this.evictExpired()
     const stored = this.probes.get(probeId)
     if (!stored) throw new Error('This link check has expired. Check the link again.')
+    if (optionId === CAPTIONS_ONLY) return this.createCaptionRecords(probeId, stored, captionIds)
     const option = stored.options.find((candidate) => candidate.id === optionId)
     if (!option) throw new Error('That quality is not available. Check the link again.')
 
@@ -448,11 +464,14 @@ export class ExtractorService {
         : option.kind === 'audio' ? (option.id === 'a-mp3' ? 'mp3' : 'm4a') : 'mp4'
     const resolution = option.kind === 'video' && option.height !== null ? `${option.height}p` : null
 
+    const tracks = option.kind === 'video' ? this.captionsOf(stored.probe) : []
+    const chosen = tracks.filter((_, index) => captionIds.includes(`c-${index}`))
+
     const records: DownloadRecord[] = []
     if (stored.probe.kind === 'video') {
       const video = stored.probe
       records.push(this.buildRecord({
-        sourceUrl: withReferer(video.webpageUrl ?? stored.requestedUrl, stored.referer),
+        sourceUrl: withCaptions(withReferer(video.webpageUrl ?? stored.requestedUrl, stored.referer), chosen),
         title: video.title,
         fallbackName: this.fallbackName(video.site, video.id),
         container,
@@ -465,7 +484,7 @@ export class ExtractorService {
       const playlist = stored.probe
       playlist.entries.forEach((entry: PlaylistEntry, index) => {
         records.push(this.buildRecord({
-          sourceUrl: withReferer(entry.url, stored.referer),
+          sourceUrl: withCaptions(withReferer(entry.url, stored.referer), chosen),
           title: entry.title,
           fallbackName: `${this.fallbackName(playlist.site, entry.id)} ${index + 1}`,
           container,
@@ -480,6 +499,62 @@ export class ExtractorService {
 
     this.probes.delete(probeId)
     return records
+  }
+
+  /** One small .srt download per chosen caption, and no video. */
+  private createCaptionRecords(probeId: string, stored: StoredProbe, captionIds: readonly string[]): DownloadRecord[] {
+    const tracks = this.captionsOf(stored.probe)
+    const chosen = tracks.filter((_, index) => captionIds.includes(`c-${index}`))
+    if (chosen.length === 0) throw new Error('Choose at least one caption first.')
+    const createdAt = this.now()
+    const records: DownloadRecord[] = []
+    const probe = stored.probe
+    const items =
+      probe.kind === 'video'
+        ? [{ url: probe.webpageUrl ?? stored.requestedUrl, title: probe.title, name: this.fallbackName(probe.site, probe.id) }]
+        : probe.entries.map((entry: PlaylistEntry, index) => ({
+            url: entry.url,
+            title: entry.title,
+            name: `${this.fallbackName(probe.site, entry.id)} ${index + 1}`
+          }))
+    for (const item of items) {
+      for (const track of chosen) {
+        records.push(
+          this.buildRecord({
+            sourceUrl: withCaptions(withReferer(item.url, stored.referer), [track]),
+            title: `${item.title ?? item.name}${chosen.length > 1 || items.length > 1 ? `.${track.lang.replace(/-orig$/, '')}` : ''}`,
+            fallbackName: item.name,
+            container: 'srt',
+            resolution: null,
+            totalBytes: null,
+            thumbnailUrl: stored.thumbnailUrl,
+            createdAt: createdAt + records.length * -1
+          })
+        )
+      }
+    }
+    this.probes.delete(probeId)
+    return records
+  }
+
+  private captionsOf(probe: NormalizedProbe): CaptionTrack[] {
+    // A playlist is not inspected video by video, so only English can be asked for.
+    return probe.kind === 'video' ? probe.captions ?? [] : [{ kind: 'site', lang: 'en', label: 'English (when available)' }]
+  }
+
+  private captionOptions(probe: NormalizedProbe): Array<{ id: string; label: string }> {
+    return this.captionsOf(probe).map((track, index) => ({ id: `c-${index}`, label: track.label }))
+  }
+
+  private addPageCaptions(
+    view: ExtractorProbeView,
+    page: { items: readonly PageCaption[]; referer: string | null }
+  ): ExtractorProbeView {
+    const stored = this.probes.get(view.probeId)
+    if (!stored || stored.probe.kind !== 'video') return view
+    const captions = mergeCaptions(stored.probe.captions ?? [], page.items, stored.requestedUrl, page.referer)
+    stored.probe = { ...stored.probe, captions }
+    return { ...view, captions: this.captionOptions(stored.probe) }
   }
 
   /** Narrows a checked video (or playlist) to its sound choices. */
@@ -544,7 +619,8 @@ export class ExtractorService {
         durationSeconds: probe.durationSeconds,
         thumbnailUrl,
         entryCount: 1,
-        options: options.map((option) => ({ ...option }))
+        options: options.map((option) => ({ ...option })),
+        captions: this.captionOptions(probe)
       }
     }
     return {
@@ -557,7 +633,8 @@ export class ExtractorService {
       durationSeconds: null,
       thumbnailUrl: null,
       entryCount: probe.entries.length,
-      options: options.map((option) => ({ ...option }))
+      options: options.map((option) => ({ ...option })),
+      captions: this.captionOptions(probe)
     }
   }
 

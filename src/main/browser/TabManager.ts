@@ -1,3 +1,5 @@
+import { PAGE_CAPTION_SCRIPT, parsePageCaptions, type PageCaption } from '../extractor/captions.ts'
+import { HTML5_MEDIA_ISOLATED_WORLD_ID } from '../media/html5MediaInspection.ts'
 import { randomUUID } from 'node:crypto'
 import { app, WebContentsView, type Input, type Session, type WebContents } from 'electron'
 import { MAX_TABS, type BrowserEvent, type BrowserState, type TabState } from '@shared/browser'
@@ -349,6 +351,35 @@ export class TabManager {
       snapshot: next
     })
   }
+  handleCaptionRequest(url: string, webContentsId: number | null): void {
+    if (this.disposed || webContentsId === null) return
+    const tabId = this.tabIdForWebContents(webContentsId)
+    if (tabId !== null) this.mediaDetection.addCaptionUrlForMainProcess(tabId, url)
+  }
+
+  /** Caption files of the open page: its video tracks first, then files the player requested. */
+  async getPageCaptionsForMainProcess(tabId: string): Promise<PageCaption[]> {
+    if (this.disposed) return []
+    const record = this.tabs.get(tabId)
+    if (!record) return []
+    let tracks: PageCaption[] = []
+    try {
+      if (record.view !== null && !record.view.webContents.isDestroyed()) {
+        tracks = parsePageCaptions(
+          await record.view.webContents.executeJavaScriptInIsolatedWorld(HTML5_MEDIA_ISOLATED_WORLD_ID, [
+            { code: PAGE_CAPTION_SCRIPT }
+          ])
+        )
+      }
+    } catch {
+      // The page is navigating or crashed: the requested files are still known.
+    }
+    const requested = this.mediaDetection
+      .listCaptionUrlsForMainProcess(tabId)
+      .map((url) => ({ url, lang: null, label: null, mediaUrl: null }))
+    return [...tracks, ...requested]
+  }
+
   /** Records sanitized embedded-player activity for its owning tab. */
   handleStreamingActivity(
     activity: EmbeddedStreamingActivityInput,

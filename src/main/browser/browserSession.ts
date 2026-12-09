@@ -1,5 +1,6 @@
 import { session, type Session } from 'electron'
 import type { MediaCandidateInput } from '../media/MediaDetectionCoordinator'
+import { isCaptionFileUrl } from '../extractor/captions.ts'
 import {
   parseEmbeddedStreamingActivityRequest,
   parseNetworkMediaRequest,
@@ -27,6 +28,8 @@ export interface BrowserSessionHooks {
   onDownloadIntercepted(info: InterceptedDownload, webContentsId: number | null): void
   onMediaRequest(candidate: MediaCandidateInput, webContentsId: number | null): void
   onStreamingActivity(activity: EmbeddedStreamingActivityInput, webContentsId: number | null): void
+  /** The page asked for a caption file. */
+  onCaptionRequest(url: string, webContentsId: number | null): void
   /** True when VELO itself started this download (it must then be allowed to proceed). */
   claimDownload?(item: Electron.DownloadItem): boolean
 }
@@ -97,6 +100,8 @@ export function createBrowserSession(hooks: BrowserSessionHooks): Session {
                 ? `${frame.processId}:${frame.routingId}`
                 : null
           }
+
+          if (isCaptionFileUrl(details.url)) hooks.onCaptionRequest(details.url, details.webContentsId)
 
           const candidate = parseNetworkMediaRequest(requestDetails)
 
