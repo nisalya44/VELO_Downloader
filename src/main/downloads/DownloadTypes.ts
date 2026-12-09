@@ -1,4 +1,4 @@
-﻿import type { DownloadItemView, DownloadStatus } from '@shared/downloads'
+﻿import type { DownloadItemView, DownloadStageView, DownloadStatus } from '@shared/downloads'
 
 /**
  * Private main-process download record.
@@ -20,6 +20,8 @@ export interface DownloadRecord {
   acceptRanges: boolean | null
   status: DownloadStatus
   errorMessage: string | null
+  /** Separate steps (video, captions, thumbnail) while and after they run. Absent for a single-step download. */
+  stages?: DownloadStageView[]
   createdAt: number
   updatedAt: number
   completedAt: number | null
@@ -38,8 +40,10 @@ export function normalizeInterruptedDownloads(
       return { ...record }
     }
 
+    // The steps are planned again when the download restarts, so the old ones are dropped.
+    const { stages: _stale, ...rest } = record
     return {
-      ...record,
+      ...rest,
       status: 'queued',
       updatedAt: now,
       errorMessage: null
@@ -65,6 +69,7 @@ export function toDownloadItemView(record: DownloadRecord): DownloadItemView {
     etaSeconds: null,
     status: record.status,
     errorMessage: record.errorMessage,
+    stages: (record.stages ?? []).map((stage) => ({ ...stage })),
     canPause: record.status === 'downloading',
     canResume:
       record.status === 'queued' ||

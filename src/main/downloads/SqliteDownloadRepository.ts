@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { DownloadStatus } from '@shared/downloads'
+import { parseStages } from '../../shared/downloads.ts'
 import type { DownloadRecord } from './DownloadTypes'
 import type { DownloadRepository, DownloadSecretVault } from './DownloadRepository'
 import { migrateDownloadDatabase } from './DownloadMigrations.ts'
@@ -22,6 +23,7 @@ interface DownloadRow {
   accept_ranges: number | null
   status: DownloadStatus
   error_message: string | null
+  stages_json: string | null
   created_at: number
   updated_at: number
   completed_at: number | null
@@ -30,7 +32,7 @@ interface DownloadRow {
 const COLUMNS = `
   id, source_url_encrypted, file_name, file_path, partial_path,
   thumbnail_url, resolution, container, total_bytes, received_bytes,
-  etag, last_modified, accept_ranges, status, error_message,
+  etag, last_modified, accept_ranges, status, error_message, stages_json,
   created_at, updated_at, completed_at
 `
 
@@ -76,6 +78,7 @@ function assertRecord(record: DownloadRecord): void {
 }
 
 function toRecord(row: DownloadRow, sourceUrl: string): DownloadRecord {
+  const stages = row.stages_json === null ? [] : parseStages(row.stages_json)
   return {
     id: row.id,
     sourceUrl,
@@ -93,6 +96,7 @@ function toRecord(row: DownloadRow, sourceUrl: string): DownloadRecord {
       row.accept_ranges === null ? null : row.accept_ranges === 1,
     status: row.status,
     errorMessage: row.error_message,
+    ...(stages.length > 0 ? { stages } : {}),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     completedAt: row.completed_at
@@ -201,7 +205,7 @@ export class SqliteDownloadRepository implements DownloadRepository {
       this.database.prepare(`
         INSERT INTO downloads (${COLUMNS})
         VALUES (
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
         )
         ON CONFLICT(id) DO UPDATE SET
           source_url_encrypted = excluded.source_url_encrypted,
@@ -218,6 +222,7 @@ export class SqliteDownloadRepository implements DownloadRepository {
           accept_ranges = excluded.accept_ranges,
           status = excluded.status,
           error_message = excluded.error_message,
+          stages_json = excluded.stages_json,
           updated_at = excluded.updated_at,
           completed_at = excluded.completed_at
       `).run(
@@ -236,6 +241,7 @@ export class SqliteDownloadRepository implements DownloadRepository {
         record.acceptRanges === null ? null : Number(record.acceptRanges),
         record.status,
         record.errorMessage,
+        record.stages !== undefined && record.stages.length > 0 ? JSON.stringify(record.stages) : null,
         record.createdAt,
         record.updatedAt,
         record.completedAt

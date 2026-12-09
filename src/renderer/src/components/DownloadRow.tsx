@@ -1,8 +1,15 @@
 import type { ReactNode } from 'react'
-import type { DownloadAction, DownloadItemView, DownloadStatus } from '@shared/downloads'
+import type {
+  DownloadAction,
+  DownloadItemView,
+  DownloadStageId,
+  DownloadStageView,
+  DownloadStatus
+} from '@shared/downloads'
 import { formatBytes, formatEta, formatSpeed, progressPercent } from '../lib/format'
 import {
   AlertIcon,
+  CheckIcon,
   CloseIcon,
   ExternalIcon,
   FilmIcon,
@@ -64,6 +71,73 @@ function availableActions(item: DownloadItemView): DownloadAction[] {
   return actions
 }
 
+interface StageStyle {
+  /** Chip colours for a step that is running or finished. Full class names so Tailwind can see them. */
+  chip: string
+  dot: string
+  bar: string
+}
+
+/** Each step has its own colour: video green, captions yellow, thumbnail violet. */
+const STAGE_STYLES: Record<DownloadStageId, StageStyle> = {
+  video: {
+    chip: 'border-velo-success/40 bg-velo-success/10 text-velo-success',
+    dot: 'bg-velo-success',
+    bar: 'bg-velo-success'
+  },
+  captions: {
+    chip: 'border-velo-captions/40 bg-velo-captions/10 text-velo-captions',
+    dot: 'bg-velo-captions',
+    bar: 'bg-velo-captions'
+  },
+  thumbnail: {
+    chip: 'border-velo-thumbnail/40 bg-velo-thumbnail/10 text-velo-thumbnail',
+    dot: 'bg-velo-thumbnail',
+    bar: 'bg-velo-thumbnail'
+  }
+}
+const STAGE_PENDING = 'border-velo-border bg-velo-card text-velo-muted'
+const STAGE_WARNING = 'border-velo-caution/40 bg-velo-caution/10 text-velo-caution'
+
+const STAGE_LABELS: Record<DownloadStageId, Record<'pending' | 'active' | 'done' | 'warning', string>> = {
+  video: { pending: 'Video waiting', active: 'Downloading video', done: 'Video completed', warning: 'Video stopped' },
+  captions: {
+    pending: 'Captions waiting',
+    active: 'Adding captions',
+    done: 'Captions completed',
+    warning: 'Captions incomplete'
+  },
+  thumbnail: {
+    pending: 'Thumbnail waiting',
+    active: 'Merging thumbnail',
+    done: 'Thumbnail merge completed',
+    warning: 'Thumbnail not added'
+  }
+}
+
+function stageLabel(stage: DownloadStageView, status: DownloadStatus): string {
+  // While yt-dlp joins the separate audio and video streams, the video step says so.
+  if (stage.id === 'video' && stage.state === 'active' && status === 'merging') return 'Merging video'
+  return STAGE_LABELS[stage.id][stage.state]
+}
+
+function StageChip({ stage, status }: { stage: DownloadStageView; status: DownloadStatus }) {
+  const tone =
+    stage.state === 'pending' ? STAGE_PENDING : stage.state === 'warning' ? STAGE_WARNING : STAGE_STYLES[stage.id].chip
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-md border px-1.5 py-0.5 text-[10px] font-medium tracking-wider whitespace-nowrap uppercase ${tone}`}
+    >
+      {stage.state === 'done' ? <CheckIcon size={11} /> : null}
+      {stage.state === 'warning' ? <AlertIcon size={11} /> : null}
+      {stage.state === 'active' ? (
+        <span className={`h-1.5 w-1.5 animate-pulse rounded-full ${STAGE_STYLES[stage.id].dot}`} />
+      ) : null}
+      {stageLabel(stage, status)}
+    </span>
+  )
+}
+
 function sizeText(item: DownloadItemView): string | null {
   if (item.totalBytes !== null) {
     if (item.status === 'completed') return formatBytes(item.totalBytes)
@@ -89,11 +163,25 @@ export function DownloadRow({ item, onAction }: DownloadRowProps) {
   const thumbnail =
     item.thumbnailUrl !== null && item.thumbnailUrl.startsWith('data:image/') ? item.thumbnailUrl : null
 
+  // A download with captions or a thumbnail shows each step on its own. Others look as they always did.
+  const stages = item.stages
+  const hasStages = stages.length > 0
+  const running = item.status === 'downloading' || item.status === 'merging'
+  const videoStage = stages.find((stage) => stage.id === 'video')
+  // The progress bar belongs to the video step only; later steps have no byte progress.
+  const showBar = inProgress && (!hasStages || item.status === 'paused' || (running && videoStage?.state === 'active'))
+  const showMetrics = item.status === 'downloading' && (!hasStages || videoStage?.state === 'active')
+  // While steps are running their chips say what is happening, so the single status badge steps aside.
+  const showStatusBadge = !hasStages || !(running || item.status === 'completed')
+  const stageNotes = stages.filter((stage) => stage.state === 'warning' && stage.message !== null)
+
   const details: string[] = []
   if (item.resolution !== null) details.push(item.resolution)
   if (item.container !== null) details.push(item.container.toUpperCase())
   const size = sizeText(item)
-  if (size !== null) details.push(size)
+  if (size !== null && !(hasStages && !showBar && item.status !== 'completed' && videoStage?.state !== 'active')) {
+    details.push(size)
+  }
 
   return (
     <div className="flex items-center gap-4 rounded-xl border border-velo-border bg-velo-card p-4">
@@ -110,12 +198,20 @@ export function DownloadRow({ item, onAction }: DownloadRowProps) {
           <p className="min-w-0 truncate text-sm font-medium text-velo-text" title={item.fileName}>
             {item.fileName}
           </p>
-          <Badge tone={status.tone}>{status.label}</Badge>
+          {showStatusBadge ? <Badge tone={status.tone}>{status.label}</Badge> : null}
         </div>
 
         {details.length > 0 ? <p className="mt-1 truncate text-xs text-velo-muted">{details.join(' · ')}</p> : null}
 
-        {inProgress ? (
+        {hasStages && (running || item.status === 'completed') ? (
+          <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Download steps">
+            {stages.map((stage) => (
+              <StageChip key={stage.id} stage={stage} status={item.status} />
+            ))}
+          </div>
+        ) : null}
+
+        {showBar ? (
           <div className="mt-2.5">
             {percent !== null ? (
               <div className="flex items-center gap-3">
@@ -126,14 +222,17 @@ export function DownloadRow({ item, onAction }: DownloadRowProps) {
                   aria-valuenow={Math.round(percent)}
                   className="h-1.5 flex-1 overflow-hidden rounded-full bg-velo-surface"
                 >
-                  <div className="h-full rounded-full bg-velo-accent transition-[width] duration-300" style={{ width: `${percent}%` }} />
+                  <div
+                    className={`h-full rounded-full transition-[width] duration-300 ${hasStages ? STAGE_STYLES.video.bar : 'bg-velo-accent'}`}
+                    style={{ width: `${percent}%` }}
+                  />
                 </div>
                 <span className="w-10 text-right text-xs text-velo-muted tabular-nums">{Math.round(percent)}%</span>
               </div>
             ) : (
               <p className="text-xs text-velo-muted">Progress unavailable: total size unknown</p>
             )}
-            {item.status === 'downloading' ? (
+            {showMetrics ? (
               <p className="mt-1.5 text-xs text-velo-muted">
                 {formatSpeed(item.speedBytesPerSec)} · ETA {formatEta(item.etaSeconds)}
               </p>
@@ -141,7 +240,16 @@ export function DownloadRow({ item, onAction }: DownloadRowProps) {
           </div>
         ) : null}
 
-        {item.status === 'completed' && item.errorMessage !== null ? (
+        {item.status === 'completed' && stageNotes.length > 0
+          ? stageNotes.map((stage) => (
+              <p key={stage.id} className="mt-2 flex items-start gap-1.5 text-xs text-velo-caution">
+                <AlertIcon size={14} className="mt-px shrink-0" />
+                <span className="min-w-0 break-words select-text">{stage.message}</span>
+              </p>
+            ))
+          : null}
+
+        {item.status === 'completed' && item.errorMessage !== null && stageNotes.length === 0 ? (
           <p className="mt-2 flex items-start gap-1.5 text-xs text-velo-warning">
             <AlertIcon size={14} className="mt-px shrink-0" />
             <span className="min-w-0 break-words select-text">{item.errorMessage}</span>

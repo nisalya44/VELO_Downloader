@@ -96,7 +96,7 @@ test('creates schema and round-trips encrypted download records', async (t) => {
       user_version: number
     }
 
-    assert.equal(version.user_version, 1)
+    assert.equal(version.user_version, 2)
   } finally {
     check.close()
   }

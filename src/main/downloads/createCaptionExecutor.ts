@@ -147,18 +147,24 @@ export function createCaptionExecutor(inner: DownloadExecutor, options: CaptionE
     const tracks = readCaptions(record.sourceUrl)
     // Audio gets its captions as .srt files beside it; a video also carries them inside.
     if (tracks.length === 0) return result
+    // The video is saved; from here on the card shows the captions as their own step.
+    await context.reportStage?.({ id: 'video', state: 'done' })
+    await context.reportStage?.({ id: 'captions', state: 'active' })
     try {
-      return await addCaptions(record, tracks, result, context, options)
+      const withCaptions = await addCaptions(record, tracks, result, context, options)
+      const note = withCaptions.warning ?? null
+      await context.reportStage?.(
+        note === null ? { id: 'captions', state: 'done' } : { id: 'captions', state: 'warning', message: note }
+      )
+      return withCaptions
     } catch (error) {
       // Cancel, pause or closing the app stopped the extras. The file is fine, so say that plainly
       // instead of blaming the captions.
       if (context.signal.aborted) return { ...result, published: true, warning: result.warning ?? STOPPED_NOTE }
       options.log?.(`captions failed: ${error instanceof Error ? error.message : String(error)}`)
-      return {
-        ...result,
-        published: true,
-        warning: `The ${savedNoun(parse(result.filePath).ext)} was saved, but its captions could not be added${failureHint(error)}.`
-      }
+      const note = `The ${savedNoun(parse(result.filePath).ext)} was saved, but its captions could not be added${failureHint(error)}.`
+      await context.reportStage?.({ id: 'captions', state: 'warning', message: note })
+      return { ...result, published: true, warning: note }
     }
   }
 }

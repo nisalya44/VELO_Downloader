@@ -5,7 +5,7 @@ import {
   toDownloadItemView,
   type DownloadRecord
 } from './DownloadTypes.ts'
-import type { DownloadItemView } from '@shared/downloads'
+import type { DownloadItemView, DownloadStageId, DownloadStageState, DownloadStageView } from '@shared/downloads'
 import type { DownloadRepository } from './DownloadRepository.ts'
 
 export interface DownloadProgressUpdate {
@@ -47,6 +47,17 @@ export interface DownloadExecutionResult {
   thumbnailUrl?: string | null
 }
 
+/** One step of a download changing state (for example "captions" becoming "done"). */
+export interface DownloadStageUpdate {
+  id: DownloadStageId
+  state: DownloadStageState
+  /** A short note shown with a 'warning' step. */
+  message?: string | null
+}
+
+/** Shown for a step that was still waiting or running when the file was finalized. */
+export const STAGE_STOPPED_MESSAGE = 'Stopped before it finished.'
+
 export interface DownloadExecutionContext {
   signal: AbortSignal
   /** Persist a normal checkpoint and publish a renderer-safe snapshot. */
@@ -56,6 +67,13 @@ export interface DownloadExecutionContext {
    * Executors call this only after syncing and closing the partial file.
    */
   flushProgress(update: DownloadProgressUpdate): Promise<void>
+  /**
+   * Declares the separate steps of this download, in order. The first one starts as active, the rest wait.
+   * Only worth calling for more than one step; a single-step download shows no steps at all.
+   */
+  reportStages?(plan: readonly DownloadStageId[]): Promise<void>
+  /** Moves one declared step to a new state. Unknown steps are ignored. Works after a stop request too. */
+  reportStage?(update: DownloadStageUpdate): Promise<void>
 }
 
 /**
@@ -402,7 +420,9 @@ export class DownloadManager {
       const result = await this.executor({ ...initialRecord }, {
         signal: controller.signal,
         reportProgress: async (update) => this.reportProgress(id, controller, update),
-        flushProgress: async (update) => this.flushProgress(id, update)
+        flushProgress: async (update) => this.flushProgress(id, update),
+        reportStages: async (plan) => this.reportStages(id, plan),
+        reportStage: async (update) => this.reportStage(id, update)
       })
 
       const stopReason = this.stopReasons.get(id)
@@ -428,6 +448,7 @@ export class DownloadManager {
         lastModified: result.lastModified === undefined ? current.lastModified : result.lastModified,
         acceptRanges: result.acceptRanges === undefined ? current.acceptRanges : result.acceptRanges,
         thumbnailUrl: result.thumbnailUrl === undefined ? current.thumbnailUrl : result.thumbnailUrl,
+        ...this.finishedStages(current.stages, result.warning ?? null),
         status: 'completed',
         errorMessage: result.warning ?? null,
         completedAt: this.now(),
@@ -482,6 +503,68 @@ export class DownloadManager {
     await this.persistProgress(id, update)
   }
 
+  /** Declares the steps of a download. Only runs while the download is active. */
+  private async reportStages(id: string, plan: readonly DownloadStageId[]): Promise<void> {
+    const unique = plan.filter((stage, index) => plan.indexOf(stage) === index)
+    if (unique.length < 2) return
+    await this.changeStages(id, () =>
+      unique.map((stage, index): DownloadStageView => ({
+        id: stage,
+        state: index === 0 ? 'active' : 'pending',
+        message: null
+      }))
+    )
+  }
+
+  /** Moves one step to a new state and tells the window right away. */
+  private async reportStage(id: string, update: DownloadStageUpdate): Promise<void> {
+    await this.changeStages(id, (stages) =>
+      stages.map((stage) =>
+        stage.id === update.id
+          ? {
+              ...stage,
+              state: update.state,
+              message: update.state === 'warning' ? (update.message ?? STAGE_STOPPED_MESSAGE) : null
+            }
+          : stage
+      )
+    )
+  }
+
+  private async changeStages(
+    id: string,
+    change: (stages: readonly DownloadStageView[]) => DownloadStageView[]
+  ): Promise<void> {
+    const current = this.records.get(id)
+    if (!current || (current.status !== 'downloading' && current.status !== 'merging')) return
+    const stages = change(current.stages ?? [])
+    if (JSON.stringify(stages) === JSON.stringify(current.stages ?? [])) return
+    const next: DownloadRecord = { ...current, stages, updatedAt: this.now() }
+    this.records.set(id, next)
+    await this.persist(next)
+    this.emit()
+  }
+
+  /**
+   * Called when the file is final. A step that never got to finish (the download was paused,
+   * cancelled or the app closed while captions or the thumbnail were still being added) is marked as
+   * stopped, so the card never shows a step as running on a download that is already completed.
+   */
+  private finishedStages(
+    stages: readonly DownloadStageView[] | undefined,
+    warning: string | null
+  ): { stages?: DownloadStageView[] } {
+    if (stages === undefined || stages.length === 0) return {}
+    return {
+      stages: stages.map((stage): DownloadStageView => {
+        if (stage.state !== 'pending' && stage.state !== 'active') return stage
+        return warning === null
+          ? { ...stage, state: 'done', message: null }
+          : { ...stage, state: 'warning', message: STAGE_STOPPED_MESSAGE }
+      })
+    }
+  }
+
   private async persistProgress(id: string, update: DownloadProgressUpdate): Promise<void> {
     this.assertProgress(update)
     const current = this.records.get(id)
@@ -532,10 +615,12 @@ export class DownloadManager {
     const current = this.records.get(id)
     if (!current) return
     const reason = this.stopReasons.get(id)
+    // Steps are planned again when the download restarts, so a stopped download keeps none.
+    const { stages: _stopped, ...base } = current
     if (reason === 'pause') {
-      await this.updateRecord({ ...current, status: 'paused', errorMessage: null, updatedAt: this.now() })
+      await this.updateRecord({ ...base, status: 'paused', errorMessage: null, updatedAt: this.now() })
     } else if (reason === 'cancel') {
-      await this.updateRecord({ ...current, status: 'cancelled', errorMessage: null, updatedAt: this.now() })
+      await this.updateRecord({ ...base, status: 'cancelled', errorMessage: null, updatedAt: this.now() })
     } else if (reason === 'shutdown') {
       await this.updateRecord({ ...current, status: 'downloading', errorMessage: null, updatedAt: this.now() })
     }

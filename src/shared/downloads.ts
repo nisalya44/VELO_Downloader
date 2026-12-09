@@ -23,6 +23,51 @@ export type DownloadAction =
   | 'open-file'
   | 'open-folder'
 
+/**
+ * A download can have several separate steps. Each one is shown on its own in the card, so a finished
+ * video is not mixed up with captions or the thumbnail that are still being added afterwards.
+ */
+export type DownloadStageId = 'video' | 'captions' | 'thumbnail'
+
+/** 'warning' means the step ended with a problem or was stopped; the file itself is still saved. */
+export type DownloadStageState = 'pending' | 'active' | 'done' | 'warning'
+
+export interface DownloadStageView {
+  id: DownloadStageId
+  state: DownloadStageState
+  /** A short note for a 'warning' step. Null otherwise. */
+  message: string | null
+}
+
+const STAGE_IDS: readonly DownloadStageId[] = ['video', 'captions', 'thumbnail']
+const STAGE_STATES: readonly DownloadStageState[] = ['pending', 'active', 'done', 'warning']
+
+/** Reads stored stages back safely. Anything unknown or malformed is dropped, never trusted. */
+export function parseStages(value: unknown): DownloadStageView[] {
+  let list: unknown = value
+  if (typeof value === 'string') {
+    try {
+      list = JSON.parse(value)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(list)) return []
+  const stages: DownloadStageView[] = []
+  for (const entry of list.slice(0, STAGE_IDS.length)) {
+    if (typeof entry !== 'object' || entry === null) continue
+    const { id, state, message } = entry as Record<string, unknown>
+    if (!STAGE_IDS.includes(id as DownloadStageId) || !STAGE_STATES.includes(state as DownloadStageState)) continue
+    if (stages.some((stage) => stage.id === id)) continue
+    stages.push({
+      id: id as DownloadStageId,
+      state: state as DownloadStageState,
+      message: typeof message === 'string' && message.trim() !== '' ? message.slice(0, 400) : null
+    })
+  }
+  return stages
+}
+
 export interface DownloadItemView {
   id: string
   fileName: string
@@ -38,6 +83,11 @@ export interface DownloadItemView {
   etaSeconds: number | null
   status: DownloadStatus
   errorMessage: string | null
+  /**
+   * The separate steps of this download (video, captions, thumbnail), in order. Empty when the
+   * download is just one step, so the card looks the same as before.
+   */
+  stages: DownloadStageView[]
   /** Which controls are valid for this job (capability matrix). */
   canPause: boolean
   canResume: boolean

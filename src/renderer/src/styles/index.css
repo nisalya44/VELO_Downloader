@@ -12,6 +12,10 @@
   --color-velo-success: #34d399;
   --color-velo-warning: #fbbf24;
   --color-velo-danger: #f87171;
+  /* One colour per step of a download. Orange marks a step that ended with a problem. */
+  --color-velo-captions: #facc15;
+  --color-velo-thumbnail: #c084fc;
+  --color-velo-caution: #fb923c;
   --font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", Consolas, monospace;
 }
