@@ -39,6 +39,69 @@ test('prepares a unique final path and exclusively creates its .part file', asyn
   })
 })
 
+test('numbers duplicates (1), (2), (3) in order, whatever the extension', async () => {
+  await withTempDirectory(async (directory) => {
+    const manager = new DownloadFileManager(directory)
+    const names: string[] = []
+    for (let index = 0; index < 4; index += 1) {
+      const paths = await manager.prepare('Same Video.mp4')
+      await writeFile(paths.partialPath, `copy ${index}`)
+      names.push(path.basename(await manager.finalize(paths.partialPath, paths.filePath)))
+    }
+    assert.deepEqual(names, ['Same Video.mp4', 'Same Video (1).mp4', 'Same Video (2).mp4', 'Same Video (3).mp4'])
+    for (const [index, name] of names.entries()) assert.equal(await readFile(path.join(directory, name), 'utf8'), `copy ${index}`)
+  })
+})
+
+test('a name that is taken while a download runs becomes the next free number, never an overwrite', async () => {
+  await withTempDirectory(async (directory) => {
+    const manager = new DownloadFileManager(directory)
+    // Two downloads of the same video are queued at once, so both are given "Clip.mp4" in their records
+    // only if the first has not finished; here the second one's stored name is taken before it resumes.
+    const running = await manager.prepare('Clip.mp4')
+    await writeFile(path.join(directory, 'Clip.mp4'), 'the first download finished here')
+    const resumed = await manager.prepare('ignored', running)
+    assert.equal(path.basename(resumed.filePath), 'Clip (1).mp4')
+    assert.equal(resumed.partialPath, `${resumed.filePath}.part`)
+    assert.equal(await readFile(path.join(directory, 'Clip.mp4'), 'utf8'), 'the first download finished here')
+    assert.equal(await manager.getPartialSize(resumed.partialPath), 0)
+    await writeFile(resumed.partialPath, 'second')
+    const final = await manager.finalize(resumed.partialPath, resumed.filePath)
+    assert.equal(path.basename(final), 'Clip (1).mp4')
+    assert.equal(await readFile(final, 'utf8'), 'second')
+  })
+})
+
+test('a resumed partial download keeps its progress when it moves to a numbered name', async () => {
+  await withTempDirectory(async (directory) => {
+    const manager = new DownloadFileManager(directory)
+    const running = await manager.prepare('Show.mp4')
+    await writeFile(running.partialPath, Buffer.alloc(77, 1))
+    const scratch = await manager.prepareWorkDirectory(running.partialPath)
+    await writeFile(path.join(scratch, 'media.f137.mp4.part'), 'half a stream')
+    await writeFile(path.join(directory, 'Show.mp4'), 'someone else')
+
+    const moved = await manager.prepare('ignored', running)
+    assert.equal(path.basename(moved.filePath), 'Show (1).mp4')
+    assert.equal(await manager.getPartialSize(moved.partialPath), 77)
+    assert.equal(await manager.getPartialSize(running.partialPath), null)
+    const newScratch = await manager.prepareWorkDirectory(moved.partialPath)
+    assert.equal(await readFile(path.join(newScratch, 'media.f137.mp4.part'), 'utf8'), 'half a stream')
+  })
+})
+
+test('a numbered name that is taken counts on from the plain name instead of stacking "(1) (1)"', async () => {
+  await withTempDirectory(async (directory) => {
+    const manager = new DownloadFileManager(directory)
+    await writeFile(path.join(directory, 'Talk.mp4'), 'a')
+    await writeFile(path.join(directory, 'Talk (1).mp4'), 'b')
+    const paths = await manager.prepare('Talk (1).mp4')
+    assert.equal(path.basename(paths.filePath), 'Talk (2).mp4')
+    await writeFile(paths.partialPath, 'c')
+    assert.equal(path.basename(await manager.finalize(paths.partialPath, paths.filePath)), 'Talk (2).mp4')
+  })
+})
+
 test('reuses valid persisted paths and reports the partial file size', async () => {
   await withTempDirectory(async (directory) => {
     const manager = new DownloadFileManager(directory)

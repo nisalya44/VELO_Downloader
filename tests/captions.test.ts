@@ -177,3 +177,77 @@ test('caption requests go one at a time, and a 429 is retried after a longer pau
   assert.equal(two.warning, null)
   await rm(directory, { recursive: true, force: true })
 })
+
+function stuckSiteExecutor(directory: string, fileManager: unknown, video: string, extra: Record<string, unknown> = {}) {
+  return createCaptionExecutor(async () => ({ filePath: video, receivedBytes: 5, totalBytes: 5 }), {
+    fileManager,
+    resolve: () => ({ ytDlpPath: 'yt-dlp', ffmpegPath: null, jsRuntime: null }),
+    cacheDir: directory,
+    // Every run is refused with HTTP 429, so the caption line keeps cooling down.
+    run: (async () => ({ exitCode: 0, signalCode: null, aborted: false, stdout: '', stderrTail: 'HTTP Error 429: Too Many Requests' })) as never,
+    ...extra
+  } as never)
+}
+
+test('a download stuck behind rate-limited captions finishes with a warning instead of staying on "Merging"', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'velo-cap-'))
+  const fileManager = new DownloadFileManager(directory)
+  const video = join(await fileManager.getDirectory(), 'Stuck.mp4')
+  await writeFile(video, 'video')
+  // Real timers and a tiny budget: the cool-down after the 429 is 20 s, far longer than the budget.
+  const executor = stuckSiteExecutor(directory, fileManager, video, { stageBudgetMs: 150 })
+  const started = Date.now()
+  const result = await executor(siteRecord('mp4') as never, fakeContext())
+  const took = Date.now() - started
+  assert.ok(took < 3000, `expected to give up within the budget, took ${took} ms`)
+  assert.equal(result.published, true)
+  assert.match(result.warning ?? '', /^The video was saved, but 1 of 1 captions could not be downloaded/)
+  assert.equal(await readFile(video, 'utf8'), 'video')
+  await rm(directory, { recursive: true, force: true })
+})
+
+test('pausing or closing the app while captions wait in line ends the wait at once and keeps the file', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'velo-cap-'))
+  const fileManager = new DownloadFileManager(directory)
+  const video = join(await fileManager.getDirectory(), 'Waiting.mp4')
+  await writeFile(video, 'video')
+  const executor = stuckSiteExecutor(directory, fileManager, video)
+  const controller = new AbortController()
+  const context = { signal: controller.signal, reportProgress: async () => {}, flushProgress: async () => {} }
+  // The first download hits a 429 and starts the long cool-down; the second then waits behind it.
+  const first = await stuckSiteExecutor(directory, fileManager, video, { stageBudgetMs: 100 })(siteRecord('mp4') as never, fakeContext())
+  assert.equal(first.published, true)
+  const started = Date.now()
+  const pending = executor(siteRecord('mp4') as never, context)
+  setTimeout(() => controller.abort('shutdown'), 80)
+  const result = await pending
+  assert.ok(Date.now() - started < 2000, 'the wait ended when the download was stopped')
+  assert.equal(result.published, true)
+  assert.doesNotMatch(result.warning ?? '', /captions could not be added/)
+  assert.match(result.warning ?? '', /stopped/)
+  await rm(directory, { recursive: true, force: true })
+})
+
+test('an audio file is called an audio file in the caption warning', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'velo-cap-'))
+  const fileManager = new DownloadFileManager(directory)
+  const audio = join(await fileManager.getDirectory(), 'Song.m4a')
+  await writeFile(audio, 'audio')
+  const executor = createCaptionExecutor(async () => ({ filePath: audio, receivedBytes: 5, totalBytes: 5 }), {
+    fileManager,
+    resolve: () => ({ ytDlpPath: null, ffmpegPath: null, jsRuntime: null }),
+    cacheDir: directory,
+    fetch: (async () => new Response('nope', { status: 404 })) as typeof fetch
+  })
+  const sourceUrl = withCaptions('https://v.example/a.m4a', [{ kind: 'file', lang: 'en', label: 'English', url: 'https://v.example/a.srt', referer: null }])
+  const result = await executor({ sourceUrl, container: 'm4a', resolution: null } as never, fakeContext())
+  assert.match(result.warning ?? '', /^The audio file was saved, but 1 of 1 captions/)
+  await rm(directory, { recursive: true, force: true })
+})
+
+test('running the same download again does not pile up identical caption copies', async () => {
+  const { result, files } = await run(200)
+  assert.equal(result.warning, null)
+  assert.equal(files.original, 'mine')
+  assert.match(files.added ?? '', /Hi/)
+})

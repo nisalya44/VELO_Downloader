@@ -257,7 +257,7 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
       ) : null}
 
       {view !== null ? (
-        <article className="rounded-xl border border-velo-border bg-velo-card p-3" aria-live="polite">
+        <article className="min-w-0 rounded-xl border border-velo-border bg-velo-card p-3" aria-live="polite">
           <div className="flex gap-3">
             {view.thumbnailUrl !== null && view.thumbnailUrl.startsWith('data:image/') ? (
               <img
@@ -314,9 +314,9 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
 
           {selected !== null ? (
             view.captions.length > 0 ? (
-              <fieldset disabled={busy} className="mt-3 space-y-1.5">
+              <fieldset disabled={busy} className="mt-3 min-w-0 space-y-1.5">
                 <legend className="text-[10px] tracking-wider text-velo-muted uppercase">Captions (SRT)</legend>
-                <div className="max-h-28 space-y-1 overflow-y-auto rounded-lg border border-velo-border px-3 py-2">
+                <div className="max-h-28 min-w-0 space-y-1 overflow-x-hidden overflow-y-auto rounded-lg border border-velo-border px-3 py-2">
                   {view.captions.map((caption) => (
                     <label key={caption.id} className="app-no-drag flex items-center gap-2 text-xs text-velo-text">
                       <input
@@ -350,9 +350,11 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
             {phase === 'adding'
               ? 'Adding...'
               : view.kind === 'playlist'
-                ? pickedTracks.length === view.entries.length
-                  ? `Download whole playlist (${pickedTracks.length} videos)`
-                  : `Download ${pickedTracks.length} selected`
+                ? pickedTracks.length === 0
+                  ? 'Select at least one video'
+                  : pickedTracks.length === view.entries.length
+                    ? `Download whole playlist (${pickedTracks.length} videos)`
+                    : `Download ${pickedTracks.length} selected`
                 : 'Download'}
           </button>
 
