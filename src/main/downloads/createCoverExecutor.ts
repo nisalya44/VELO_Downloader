@@ -3,6 +3,8 @@ import { join, parse } from 'node:path'
 import type { DownloadExecutionContext, DownloadExecutionResult, DownloadExecutor } from './DownloadManager.ts'
 import type { DownloadFileManager } from './DownloadFileManager.ts'
 import type { DownloadRecord } from './DownloadTypes.ts'
+import type { DownloadStageId } from '@shared/downloads'
+import { readCaptions } from '../extractor/captions.ts'
 import type { ResolvedExtractor } from '../extractor/binaries.ts'
 import { buildThumbnailArguments, splitReferer } from '../extractor/ytdlp.ts'
 import { extractorEnvironment } from '../extractor/binaries.ts'
@@ -48,17 +50,34 @@ export function createCoverExecutor(inner: DownloadExecutor, options: CoverExecu
     if (only !== null && ['jpg', 'png', 'webp'].includes(record.container ?? '')) {
       return downloadPictureOnly(record, only, context, options)
     }
+    // Which separate steps did the person ask for? The card shows each one on its own, in this order.
+    const cover = readCover(record.sourceUrl)
+    const plan = plannedStages(record, cover)
+    await context.reportStages?.(plan)
     const result = await inner(record, context)
+    // The video itself is saved now (and its captions, if they were asked for, have already been handled).
+    await context.reportStage?.({ id: 'video', state: 'done' })
     const extension = parse(result.filePath).ext.toLowerCase()
-    if (!AUDIO_EXTENSIONS.has(extension) && !VIDEO_EXTENSIONS.has(extension)) return result
+    if (!AUDIO_EXTENSIONS.has(extension) && !VIDEO_EXTENSIONS.has(extension)) {
+      if (plan.includes('thumbnail')) {
+        await context.reportStage?.({ id: 'thumbnail', state: 'warning', message: 'A thumbnail cannot be added to this file type.' })
+      }
+      return result
+    }
     // Audio taken from a playlist or from YouTube Music often has no picture listed on the page.
     // The cover is then looked up from the video itself, so every file gets one the same way.
-    const cover = readCover(record.sourceUrl)
     // Already stopped while the captions were being added: nothing more to try, and nothing to blame.
     if (context.signal.aborted) return { ...result, published: true, warning: result.warning ?? STOPPED_NOTE }
+    if (plan.includes('thumbnail')) await context.reportStage?.({ id: 'thumbnail', state: 'active' })
     try {
       const added = await addCover(result.filePath, record, cover, context, options)
-      if (added === null) return result
+      if (added === null) {
+        if (plan.includes('thumbnail')) {
+          await context.reportStage?.({ id: 'thumbnail', state: 'warning', message: 'No thumbnail picture was found for this video.' })
+        }
+        return result
+      }
+      await context.reportStage?.({ id: 'thumbnail', state: 'done' })
       return {
         ...result,
         receivedBytes: added.size,
@@ -73,9 +92,30 @@ export function createCoverExecutor(inner: DownloadExecutor, options: CoverExecu
       // Only worth a warning when the page did promise a picture.
       if (cover === null) return result
       const note = `The ${savedNoun(extension)} was saved, but its thumbnail could not be added${failureHint(error)}.`
+      await context.reportStage?.({ id: 'thumbnail', state: 'warning', message: note })
       return { ...result, published: true, warning: result.warning ? `${result.warning} ${note}` : note }
     }
   }
+}
+
+/** File types FFmpeg can attach a cover picture to. */
+const COVER_CONTAINERS = new Set(['mp4', 'm4v', 'mov', 'm4a', 'mp3'])
+
+/**
+ * The separate steps a download will go through: the video, then captions and a thumbnail when the person
+ * asked for them. A plain single-step download (no captions, no chosen thumbnail) returns just ['video'],
+ * which the manager treats as "show no steps". The caption-only (.srt) download is also a single step.
+ */
+export function plannedStages(
+  record: Readonly<Pick<DownloadRecord, 'sourceUrl' | 'container'>>,
+  cover: string | null
+): DownloadStageId[] {
+  const container = (record.container ?? '').toLowerCase()
+  if (container === 'srt') return ['video']
+  const plan: DownloadStageId[] = ['video']
+  if (readCaptions(record.sourceUrl).length > 0) plan.push('captions')
+  if (cover !== null && COVER_CONTAINERS.has(container)) plan.push('thumbnail')
+  return plan
 }
 
 async function downloadPictureOnly(
