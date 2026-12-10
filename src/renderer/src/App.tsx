@@ -7,6 +7,7 @@ import { PageSlot } from './components/PageSlot'
 import { SideRail } from './components/SideRail'
 import { TitleBar } from './components/TitleBar'
 import { Toolbar } from './components/Toolbar'
+import { useAccountBridge } from './hooks/useAccountBridge'
 import { useBrowserBridge } from './hooks/useBrowserBridge'
 import { useDownloadsBridge } from './hooks/useDownloadsBridge'
 import { AboutPage } from './pages/AboutPage'
@@ -78,6 +79,7 @@ export default function App() {
   const isBrowser = view === 'browser'
 
   useBrowserBridge()
+  useAccountBridge()
   useDownloadsBridge()
   useShortcuts()
 

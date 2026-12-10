@@ -5,6 +5,7 @@ import type { ExtractorApi } from '@shared/extractor'
 import type { ImagesApi } from '@shared/images'
 import type { SettingsApi } from '@shared/settings'
 import type { HistoryApi } from '@shared/history'
+import type { AccountApi, AccountState } from '@shared/account'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { VeloApi } from '@shared/types'
 
@@ -78,6 +79,19 @@ const history: HistoryApi = {
   clear: (type) => ipcRenderer.invoke(IpcChannels.historyClear, type)
 }
 
+const account: AccountApi = {
+  getState: () => ipcRenderer.invoke(IpcChannels.accountGetState),
+  signIn: () => ipcRenderer.invoke(IpcChannels.accountSignIn),
+  cancelSignIn: () => ipcRenderer.invoke(IpcChannels.accountCancelSignIn),
+  signOut: () => ipcRenderer.invoke(IpcChannels.accountSignOut),
+  showMenu: () => ipcRenderer.send(IpcChannels.accountShowMenu),
+  onChange: (listener) => {
+    const handler = (_event: IpcRendererEvent, state: AccountState): void => listener(state)
+    ipcRenderer.on(IpcChannels.accountChanged, handler)
+    return () => ipcRenderer.removeListener(IpcChannels.accountChanged, handler)
+  }
+}
+
 // The ONLY surface the UI can reach. No raw ipcRenderer is ever exposed.
 const api: VeloApi = {
   getAppInfo: () => ipcRenderer.invoke(IpcChannels.appGetInfo),
@@ -89,7 +103,8 @@ const api: VeloApi = {
   extractor,
   images,
   settings,
-  history
+  history,
+  account
 }
 
 contextBridge.exposeInMainWorld('velo', api)

@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 // @ts-ignore -- Node's built-in TypeScript loader needs the explicit .ts extension
-import { getGoogleAuthenticationUrl, isGoogleAccountsHost } from './googleAuth.ts'
+import { checkGoogleAccountsNavigation, getGoogleAuthenticationUrl, isGoogleAccountsHost } from './googleAuth.ts'
 
 test('accepts HTTPS URLs on the exact Google Accounts host', () => {
   const url = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=test&state=sample'
@@ -85,4 +85,33 @@ test('identifies Google Accounts hostname even when its URL is unsafe', () => {
 test('does not identify deceptive Google-like hosts as Google Accounts', () => {
   assert.equal(isGoogleAccountsHost('https://accounts.google.com.evil.example/'), false)
   assert.equal(isGoogleAccountsHost('https://accounts.google.com@evil.example/'), false)
+})
+test('in-tab sign-in: the exact Google Accounts host over HTTPS is allowed, even with a long query', () => {
+  assert.equal(checkGoogleAccountsNavigation('https://accounts.google.com/signin/v2/identifier'), 'allowed')
+  assert.equal(checkGoogleAccountsNavigation('https://ACCOUNTS.GOOGLE.COM:443/o/oauth2/v2/auth?x=1'), 'allowed')
+  assert.equal(checkGoogleAccountsNavigation('https://accounts.google.com/o/oauth2/v2/auth?' + 'a'.repeat(3000)), 'allowed')
+})
+
+test('in-tab sign-in: unsafe forms of Google Accounts are blocked', () => {
+  for (const url of [
+    'http://accounts.google.com/signin',
+    'https://accounts.google.com:8443/signin',
+    'https://user:pw@accounts.google.com/signin',
+    'https://accounts.google.com./signin',
+    'https://accounts.google.com/' + 'a'.repeat(9000)
+  ]) {
+    assert.equal(checkGoogleAccountsNavigation(url), 'blocked', url)
+  }
+})
+
+test('in-tab sign-in: every other address is left to the normal rules', () => {
+  for (const url of [
+    'https://www.google.com/',
+    'https://accounts.youtube.com/',
+    'https://accounts.google.com.evil.example/',
+    'https://evilaccounts.google.com/',
+    'not-a-url'
+  ]) {
+    assert.equal(checkGoogleAccountsNavigation(url), 'not-google', url)
+  }
 })

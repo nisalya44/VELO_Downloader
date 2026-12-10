@@ -34,7 +34,7 @@ export interface BrowserState {
 }
 
 /** Things the main process asks the trusted UI to do (for example when a website page has keyboard focus). */
-export type UiCommand = 'focus-address' | 'open-downloads'
+export type UiCommand = 'focus-address' | 'open-downloads' | 'show-browser'
 
 export type BrowserEvent =
   | { type: 'state'; state: BrowserState }

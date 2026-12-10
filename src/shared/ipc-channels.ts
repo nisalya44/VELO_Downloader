@@ -32,7 +32,13 @@ export const IpcChannels = {
   settingsResetDownloadFolder: 'settings:reset-download-folder',
   historyList: 'history:list',
   historyRemove: 'history:remove',
-  historyClear: 'history:clear'
+  historyClear: 'history:clear',
+  accountGetState: 'account:get-state',
+  accountSignIn: 'account:sign-in',
+  accountCancelSignIn: 'account:cancel-sign-in',
+  accountSignOut: 'account:sign-out',
+  accountShowMenu: 'account:show-menu',
+  accountChanged: 'account:changed'
 } as const
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels]

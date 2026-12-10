@@ -1,4 +1,4 @@
-import { app, dialog, Menu, nativeImage, session } from 'electron'
+import { app, dialog, Menu, nativeImage, session, shell } from 'electron'
 import { BROWSER_PARTITION, createBrowserSession } from './browser/browserSession'
 import { TabManager } from './browser/TabManager'
 import { MediaDetectionCoordinator } from './media/MediaDetectionCoordinator'
@@ -34,6 +34,9 @@ import { createImageExecutor } from './downloads/createImageExecutor.ts'
 import { ImageService } from './images/ImageService.ts'
 import { createImagePreviewMaker } from './images/imagePreview.ts'
 import { registerImageIpcHandlers } from './ipc/registerImageHandlers.ts'
+import { GoogleAccountService } from './account/GoogleAccountService.ts'
+import { loadGoogleOAuthConfig } from './account/googleOAuthConfig.ts'
+import { registerAccountHandlers } from './ipc/registerAccountHandlers.ts'
 
 let appWindow: AppWindow | null = null
 let tabManager: TabManager | null = null
@@ -229,6 +232,20 @@ async function bootstrap(): Promise<void> {
   registerImageIpcHandlers(appWindow, tabManager, imageService, manager, downloadFileManager, history)
   registerSettingsIpcHandlers(appWindow, downloadLocation, history)
   registerHistoryIpcHandlers(appWindow, history)
+
+  // Google account for VELO itself. The client ID comes from VELO_GOOGLE_CLIENT_ID (+ _SECRET) or a
+  // google-oauth.json file; see GOOGLE_SIGN_IN.md. Without one, sign-in explains how to set it up.
+  const googleAccount = new GoogleAccountService({
+    config: loadGoogleOAuthConfig({
+      env: process.env,
+      files: [join(app.getPath('userData'), 'google-oauth.json'), join(app.getAppPath(), 'google-oauth.json')]
+    }),
+    file: join(app.getPath('userData'), 'google-account.json'),
+    openExternal: (url) => shell.openExternal(url),
+    onChange: (state) => appWindow?.sendAccountState(state)
+  })
+  shutdown.register('google-account', () => googleAccount.dispose())
+  registerAccountHandlers(appWindow, googleAccount)
   appWindow.open()
 }
 

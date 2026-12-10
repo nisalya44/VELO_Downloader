@@ -1,6 +1,7 @@
 import { session, type Session } from 'electron'
 import type { MediaCandidateInput } from '../media/MediaDetectionCoordinator'
 import { isCaptionFileUrl } from '../extractor/captions.ts'
+import { toChromiumUserAgent } from './userAgent.ts'
 import {
   parseEmbeddedStreamingActivityRequest,
   parseNetworkMediaRequest,
@@ -74,7 +75,9 @@ export function createBrowserSession(hooks: BrowserSessionHooks): Session {
 
   ses.setDevicePermissionHandler(() => false)
 
-  // Keep Electron's actual default User-Agent; do not disguise the embedded browser.
+  // Report the plain Chromium user agent (no "Electron/x" or app name). Google refuses to sign users in
+  // from a browser that identifies as an embedded app. The UI session is separate and unaffected.
+  ses.setUserAgent(toChromiumUserAgent(ses.getUserAgent()))
 
 
   /**

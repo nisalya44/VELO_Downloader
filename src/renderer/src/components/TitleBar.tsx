@@ -1,3 +1,4 @@
+import { AccountButton } from './AccountButton'
 import { TabStrip } from './TabStrip'
 
 /**
@@ -17,6 +18,7 @@ export function TitleBar() {
       </div>
       <TabStrip />
       <div className="h-full min-w-4 flex-1" />
+      <AccountButton />
     </header>
   )
 }

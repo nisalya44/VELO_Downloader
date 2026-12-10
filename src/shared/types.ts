@@ -4,6 +4,7 @@ import type { SettingsApi } from './settings'
 import type { HistoryApi } from './history'
 import type { ExtractorApi } from './extractor'
 import type { ImagesApi } from './images'
+import type { AccountApi } from './account'
 
 export interface AppInfo {
   name: string
@@ -45,4 +46,5 @@ export interface VeloApi {
   history: HistoryApi
   extractor: ExtractorApi
   images: ImagesApi
+  account: AccountApi
 }

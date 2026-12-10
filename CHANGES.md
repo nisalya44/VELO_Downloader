@@ -1,3 +1,9 @@
+# VELO - Google sign-in (extract over your project folder, choose Replace)
+
+Adds Google sign-in. See GOOGLE_SIGN_IN.md for the 5-minute setup. New: src/main/account/*, registerAccountHandlers.ts, accountMenu.ts, AccountButton.tsx, AccountAvatar.tsx, accountStore.ts, useAccountBridge.ts and tests. Changed: TabManager.ts, browserSession.ts, googleAuth.ts, AppWindow.ts, index.ts, preload, shared types, TitleBar, SettingsPage, App.tsx.
+
+---
+
 # VELO universal downloader - v10 (extract over your project folder, choose Replace)
 
 v10: multi-engine download chain. Each download tries engines in order and switches automatically when one fails:

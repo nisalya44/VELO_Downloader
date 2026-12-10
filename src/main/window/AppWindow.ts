@@ -1,21 +1,19 @@
 import {
   app,
   BaseWindow,
-  dialog,
   WebContentsView,
-  shell,
   type BaseWindowConstructorOptions,
   type WebContents,
   type WebPreferences
 } from 'electron'
 import { join } from 'node:path'
+import type { AccountState } from '@shared/account'
 import type { BrowserEvent } from '@shared/browser'
 import type { DownloadItemView } from '@shared/downloads'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { SecurityReport } from '@shared/types'
 import { LayoutController } from './LayoutController'
 import { createUiTrustPolicy, type UiTrustPolicy } from './UiTrustPolicy'
-import { getGoogleAuthenticationUrl } from '../browser/googleAuth'
 
 /** Set to false to fall back to the standard Windows title bar. */
 const CUSTOM_TITLE_BAR = true
@@ -136,49 +134,6 @@ export class AppWindow {
       this.trust.isTrustedUrl(sender.getURL())
   }
 
-  /**
-   * Opens Google authentication only after explicit user confirmation.
-   * The destination is validated again immediately before external launch.
-   */
-  async openGoogleAuthentication(rawUrl: string): Promise<boolean> {
-    const authUrl = getGoogleAuthenticationUrl(rawUrl)
-
-    if (authUrl === null || this.disposed || this.win.isDestroyed()) {
-      return false
-    }
-
-    const result = await dialog.showMessageBox(this.win, {
-      type: 'warning',
-      title: 'Continue Google sign-in?',
-      message: 'Google sign-in must be completed in your default browser.',
-      detail:
-        "VELO will open accounts.google.com outside the embedded browser. " +
-        "Signing in there does not sign in to VELO's embedded browser session. " +
-        'Verify the destination before entering your credentials.',
-      buttons: ['Open default browser', 'Cancel'],
-      defaultId: 1,
-      cancelId: 1
-    })
-
-    if (
-      result.response !== 0 ||
-      this.disposed ||
-      this.win.isDestroyed()
-    ) {
-      return false
-    }
-
-    try {
-      await shell.openExternal(authUrl)
-      return true
-    } catch {
-      console.warn(
-        '[VELO] Unable to open Google sign-in in the default browser.'
-      )
-      return false
-    }
-  }
-
   getSecurityReport(): SecurityReport {
     return {
       contextIsolation: UI_WEB_PREFERENCES.contextIsolation === true,
@@ -211,6 +166,11 @@ export class AppWindow {
   sendToUi(event: BrowserEvent): void {
     const contents = this.uiView.webContents
     if (!this.disposed && !contents.isDestroyed()) contents.send(IpcChannels.browserEvent, event)
+  }
+
+  sendAccountState(state: AccountState): void {
+    const contents = this.uiView.webContents
+    if (!this.disposed && !contents.isDestroyed()) contents.send(IpcChannels.accountChanged, state)
   }
 
   sendDownloadItems(items: DownloadItemView[]): void {

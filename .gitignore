@@ -9,3 +9,6 @@ dist/
 resources/bin/*
 !resources/bin/.gitkeep
 !resources/bin/README.md
+
+# Your own Google OAuth client (see GOOGLE_SIGN_IN.md). Never commit it.
+google-oauth.json

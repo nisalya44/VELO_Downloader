@@ -19,7 +19,7 @@ import {
 import { getRendererCrashTransition } from './rendererCrash'
 import { PopupSink } from './PopupSink'
 import { selectFaviconUrl } from './favicon'
-import { getGoogleAuthenticationUrl, isGoogleAccountsHost } from './googleAuth'
+import { checkGoogleAccountsNavigation } from './googleAuth'
 import { resolveAddressInput } from './UrlPolicy'
 import {
   isNewMainFrameDocumentNavigation,
@@ -36,7 +36,6 @@ export interface BrowserHost {
   getContentSize(): { width: number; height: number }
   setFullScreen(flag: boolean): void
   sendToUi(event: BrowserEvent): void
-  openGoogleAuthentication(url: string): Promise<boolean>
   focusUi(): void
   onContentResized(listener: () => void): void
 }
@@ -64,14 +63,14 @@ interface TabRecord {
   loading: boolean
   crashed: boolean
   pinned: boolean
-  /** Prevents repeated external authentication dialogs for one tab. */
-  externalAuthPending: boolean
-  externalAuthThrottle: PopupThrottle
   popupThrottle: PopupThrottle
 }
 
 const NOTICE_THROTTLE_MS = 2000
 const ERR_ABORTED = -3
+
+const GOOGLE_EMBEDDED_NOTICE =
+  "Google doesn't allow sign-in inside embedded browsers. Use the account button to sign in to VELO with Google."
 
 /**
  * Owns every website view. It is the only place that creates or closes them, which keeps
@@ -355,15 +354,9 @@ export class TabManager {
       this.notice(resolved.reason)
       return
     }
-    if (isGoogleAccountsHost(resolved.url)) {
-      const authUrl = getGoogleAuthenticationUrl(resolved.url)
-
-      if (authUrl === null) {
-        this.notice('Blocked an unsafe Google sign-in address.')
-        return
-      }
-
-      this.requestGoogleAuthentication(record, authUrl)
+    // Google refuses sign-in inside embedded browsers, so its sign-in pages are not opened in a tab.
+    if (checkGoogleAccountsNavigation(resolved.url) !== 'not-google') {
+      this.notice(GOOGLE_EMBEDDED_NOTICE)
       return
     }
     const view = this.ensureView(record)
@@ -376,49 +369,6 @@ export class TabManager {
     })
     this.applyLayout()
     this.scheduleEmit()
-  }
-
-  /**
-   * Hands Google authentication to the user's default browser.
-   * The embedded website view never receives the authentication page.
-   */
-  private requestGoogleAuthentication(record: TabRecord, rawUrl: string): boolean {
-    const authUrl = getGoogleAuthenticationUrl(rawUrl)
-
-    if (authUrl === null) return false
-    if (record.externalAuthPending) return true
-
-    if (!record.externalAuthThrottle.allow(Date.now())) {
-      this.notice('A page tried to open Google sign-in too frequently. The extra request was blocked.')
-      return true
-    }
-
-    record.externalAuthPending = true
-
-    const isLive = (): boolean =>
-      !this.disposed && this.tabs.get(record.id) === record
-
-    void this.host.openGoogleAuthentication(authUrl)
-      .then((opened) => {
-        record.externalAuthPending = false
-
-        if (!isLive()) return
-
-        this.notice(
-          opened
-            ? "Google sign-in opened in your default browser. VELO's embedded browser session remains separate."
-            : 'Google sign-in was not opened. VELO remains signed out.'
-        )
-      })
-      .catch(() => {
-        record.externalAuthPending = false
-
-        if (isLive()) {
-          this.notice('VELO could not open Google sign-in in your default browser.')
-        }
-      })
-
-    return true
   }
 
   goBack(): void {
@@ -585,8 +535,6 @@ export class TabManager {
       loading: false,
       crashed: false,
       pinned: false,
-      externalAuthPending: false,
-      externalAuthThrottle: new PopupThrottle(),
       popupThrottle: new PopupThrottle()
     }
   }
@@ -787,19 +735,9 @@ export class TabManager {
     // Websites may only open http and https pages (see browserRules). This covers links,
     // scripts, server redirects and every sub-frame.
     const veto = (details: { url: string; isMainFrame: boolean; preventDefault: () => void }): void => {
-      if (isGoogleAccountsHost(details.url)) {
+      if (checkGoogleAccountsNavigation(details.url) !== 'not-google') {
         details.preventDefault()
-
-        const authUrl = getGoogleAuthenticationUrl(details.url)
-
-        if (authUrl === null) {
-          this.notice('Blocked an unsafe Google sign-in address.')
-        } else if (details.isMainFrame) {
-          this.requestGoogleAuthentication(record, authUrl)
-        } else {
-          this.notice('Google sign-in cannot be embedded inside a web page.')
-        }
-
+        this.notice(GOOGLE_EMBEDDED_NOTICE)
         return
       }
 
@@ -813,15 +751,8 @@ export class TabManager {
 
     // Pop-ups become tabs, but only a few at a time per page.
     contents.setWindowOpenHandler((details) => {
-      if (isGoogleAccountsHost(details.url)) {
-        const authUrl = getGoogleAuthenticationUrl(details.url)
-
-        if (authUrl === null) {
-          this.notice('Blocked an unsafe Google sign-in address.')
-        } else {
-          this.requestGoogleAuthentication(record, authUrl)
-        }
-
+      if (checkGoogleAccountsNavigation(details.url) !== 'not-google') {
+        this.notice(GOOGLE_EMBEDDED_NOTICE)
         return { action: 'deny' }
       }
 

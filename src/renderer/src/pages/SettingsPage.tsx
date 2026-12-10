@@ -1,8 +1,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { DownloadFolderView } from '@shared/settings'
+import { AccountAvatar } from '../components/AccountAvatar'
 import { AlertIcon } from '../components/ui/Icons'
 import { Card, PageHeader, Switch, fieldClass } from '../components/ui/primitives'
 import { CONCURRENCY_MAX, CONCURRENCY_MIN, clampConcurrency, parseHomePage } from '../lib/validation'
+import { useAccountStore } from '../stores/accountStore'
 import { useSettingsStore, type DefaultFormat, type DefaultQuality } from '../stores/settingsStore'
 import { useUiStore } from '../stores/uiStore'
 
@@ -106,6 +108,60 @@ function DownloadFolderRow() {
   )
 }
 
+/** The Google account of VELO itself. */
+function AccountSection() {
+  const account = useAccountStore((state) => state.account)
+
+  return (
+    <Section title="Account">
+      <div className="flex items-center justify-between gap-6 px-5 py-4">
+        {account?.status === 'signed-in' ? (
+          <>
+            <div className="flex min-w-0 items-center gap-3">
+              <AccountAvatar profile={account.profile} size={40} />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-velo-text">{account.profile.name}</p>
+                <p className="truncate text-xs text-velo-muted select-text">{account.profile.email}</p>
+              </div>
+            </div>
+            <button type="button" onClick={() => void window.velo.account.signOut()} className={folderButtonClass}>
+              Sign out
+            </button>
+          </>
+        ) : (
+          <>
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-velo-text">Sign in to VELO with Google</p>
+              <p className="mt-0.5 text-xs leading-relaxed text-velo-muted">
+                {account?.status === 'signing-in'
+                  ? 'Finish signing in on the Google page that opened in your default browser.'
+                  : account !== null && !account.configured
+                    ? 'Needs a Google OAuth client ID first. See GOOGLE_SIGN_IN.md in the VELO folder for the short setup.'
+                    : 'Google asks you to sign in with your default browser. VELO only keeps your name, email and picture.'}
+              </p>
+            </div>
+            {account?.status === 'signing-in' ? (
+              <button type="button" onClick={() => void window.velo.account.cancelSignIn()} className={folderButtonClass}>
+                Cancel
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={account === null}
+                onClick={() => void window.velo.account.signIn()}
+                className={folderButtonClass}
+              >
+                Sign in with Google
+              </button>
+            )}
+          </>
+        )}
+      </div>
+
+    </Section>
+  )
+}
+
 /**
  * Settings page. Apart from the download folder, values live in the in-memory settings store: they reset
  * when VELO restarts (saving is Phase 6) and each takes effect once the feature it controls exists.
@@ -173,6 +229,8 @@ export function SettingsPage() {
             controls is built: the browser in Phase 3, downloads in Phase 5, and saved settings in Phase 6.
           </p>
         </div>
+
+        <AccountSection />
 
         <Section title="Browser">
           <SettingRow title="Home page" description="The default address for the browser's future Home action.">

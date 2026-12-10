@@ -52,6 +52,12 @@ export const HomeIcon = createIcon(
     <path d="M10 20v-6h4v6" />
   </>
 )
+export const UserIcon = createIcon(
+  <>
+    <circle cx="12" cy="8" r="4" />
+    <path d="M4 21c0-4.4 3.6-7 8-7s8 2.6 8 7" />
+  </>
+)
 export const GlobeIcon = createIcon(
   <>
     <circle cx="12" cy="12" r="9" />
