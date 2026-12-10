@@ -67,9 +67,15 @@ export class WindowHub {
     return this.contexts
   }
 
-  /** The window whose trusted UI view sent this message. */
+  /**
+   * The window whose trusted UI view sent this message. A window's detection window counts as its
+   * UI, so it reads and drives the same tabs and media as the window it was opened from.
+   */
   contextForSender(sender: WebContents): WindowContext | null {
-    return this.contexts.find((item) => item.window.isUiSender(sender)) ?? null
+    return (
+      this.contexts.find((item) => item.window.isUiSender(sender) || item.window.isDetectionPopoutSender(sender)) ??
+      null
+    )
   }
 
   /** The window whose three-dots menu view sent this message. */

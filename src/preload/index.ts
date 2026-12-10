@@ -8,6 +8,7 @@ import type { SettingsApi } from '@shared/settings'
 import type { HistoryApi } from '@shared/history'
 import type { AccountApi, AccountState } from '@shared/account'
 import type { AppMenuAnchor, AppMenuApi } from '@shared/appMenu'
+import type { DetectionApi } from '@shared/detection'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { VeloApi } from '@shared/types'
 
@@ -129,6 +130,10 @@ const appMenu: AppMenuApi = {
   }
 }
 
+const detection: DetectionApi = {
+  popOut: (mode) => ipcRenderer.send(IpcChannels.detectionPopOut, mode)
+}
+
 // The ONLY surface the UI can reach. No raw ipcRenderer is ever exposed.
 const api: VeloApi = {
   getAppInfo: () => ipcRenderer.invoke(IpcChannels.appGetInfo),
@@ -143,7 +148,8 @@ const api: VeloApi = {
   history,
   account,
   appMenu,
-  schedule
+  schedule,
+  detection
 }
 
 contextBridge.exposeInMainWorld('velo', api)

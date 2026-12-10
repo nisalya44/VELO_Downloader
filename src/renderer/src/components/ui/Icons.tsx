@@ -108,6 +108,13 @@ export const CloseIcon = createIcon(
     <path d="M18 6 6 18" />
   </>
 )
+export const PopOutIcon = createIcon(
+  <>
+    <path d="M14 4h6v6" />
+    <path d="M20 4 11 13" />
+    <path d="M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4" />
+  </>
+)
 export const PlusIcon = createIcon(
   <>
     <path d="M12 5v14" />

@@ -8,6 +8,7 @@ import { PlaylistPicker } from './PlaylistPicker'
 import { StartLaterField } from './StartLaterField'
 import { CheckIcon, DownloadIcon } from './ui/Icons'
 import { fieldClass } from './ui/primitives'
+import { CheckOption } from './ui/CheckOption'
 
 interface AudioDetectionPanelProps {
   open: boolean
@@ -233,15 +234,13 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
                   </option>
                 ))}
               </select>
-              <label className="app-no-drag flex items-center gap-2 text-xs text-velo-text">
-                <input
-                  type="checkbox"
-                  checked={mergeThumbnail}
-                  disabled={done || adding !== null}
-                  onChange={(event) => setMergeThumbnail(event.target.checked)}
-                />
-                <span>Merge thumbnail into the file</span>
-              </label>
+              <CheckOption
+                checked={mergeThumbnail}
+                disabled={done || adding !== null}
+                onChange={setMergeThumbnail}
+              >
+                Merge thumbnail into the file
+              </CheckOption>
               <StartLaterField value={startAt} onChange={setStartAt} disabled={done || adding !== null} />
               <button
                 type="button"
@@ -266,25 +265,24 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
                 <legend className="text-[10px] tracking-wider text-velo-muted uppercase">
                   Captions (SRT, saved beside the audio)
                 </legend>
-                <div className="max-h-28 space-y-1 overflow-y-auto rounded-lg border border-velo-border px-3 py-2">
+                <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-lg border border-velo-border bg-velo-bg/40 p-1">
                   {view.captions.map((caption) => {
                     const picked = captionPicks[view.probeId] ?? []
                     return (
-                      <label key={caption.id} className="app-no-drag flex items-center gap-2 text-xs text-velo-text">
-                        <input
-                          type="checkbox"
-                          checked={picked.includes(caption.id)}
-                          onChange={(event) =>
-                            setCaptionPicks((current) => ({
-                              ...current,
-                              [view.probeId]: event.target.checked
-                                ? [...picked, caption.id].slice(0, 20)
-                                : picked.filter((id) => id !== caption.id)
-                            }))
-                          }
-                        />
-                        <span className="min-w-0 truncate">{caption.label}</span>
-                      </label>
+                      <CheckOption
+                        key={caption.id}
+                        checked={picked.includes(caption.id)}
+                        onChange={(checked) =>
+                          setCaptionPicks((current) => ({
+                            ...current,
+                            [view.probeId]: checked
+                              ? [...picked, caption.id].slice(0, 20)
+                              : picked.filter((id) => id !== caption.id)
+                          }))
+                        }
+                      >
+                        {caption.label}
+                      </CheckOption>
                     )
                   })}
                 </div>

@@ -129,26 +129,33 @@ export function matchesFilter(status: DownloadStatus, filter: DownloadFilter): b
   }
 }
 
+/** Case-insensitive search over what a person can see (name, resolution, container). An empty query matches all. */
+export function matchesQuery(item: DownloadItemView, query: string): boolean {
+  const needle = query.trim().toLowerCase()
+  if (needle === '') return true
+  return [item.fileName, item.resolution ?? '', item.container ?? ''].some((field) =>
+    field.toLowerCase().includes(needle)
+  )
+}
+
 /** Case-insensitive search over what a person can see (name, resolution, container), newest first. */
 export function filterDownloads(
   items: readonly DownloadItemView[],
   filter: DownloadFilter,
   query: string
 ): DownloadItemView[] {
-  const needle = query.trim().toLowerCase()
   return items
     .filter((item) => matchesFilter(item.status, filter))
-    .filter((item) => {
-      if (needle === '') return true
-      return [item.fileName, item.resolution ?? '', item.container ?? ''].some((field) =>
-        field.toLowerCase().includes(needle)
-      )
-    })
+    .filter((item) => matchesQuery(item, query))
     .sort((a, b) => b.createdAt - a.createdAt)
 }
 
-/** How many items each filter chip would show. */
-export function countDownloadsByFilter(items: readonly DownloadItemView[]): Record<DownloadFilter, number> {
+/** How many items each filter chip would show. With a search text, only matching items are counted. */
+export function countDownloadsByFilter(
+  allItems: readonly DownloadItemView[],
+  query = ''
+): Record<DownloadFilter, number> {
+  const items = query.trim() === '' ? allItems : allItems.filter((item) => matchesQuery(item, query))
   const counts: Record<DownloadFilter, number> = {
     all: items.length,
     active: 0,

@@ -3,20 +3,28 @@ import { createRoot } from 'react-dom/client'
 import './styles/index.css'
 import App from './App'
 import { AppMenuPanel } from './components/appMenu/AppMenuPanel'
-import { isIncognitoWindow } from './lib/windowMode'
+import { DetectionPopout } from './components/DetectionPopout'
+import { isIncognitoWindow, readDetectionPopoutMode } from './lib/windowMode'
 
 const container = document.getElementById('root')
 if (!container) throw new Error('Root element #root not found')
 
-// The same page is loaded twice: once as VELO itself, and once (with #velo-menu) as the
-// transparent view that shows the three-dots menu above website pages.
+// The same page is loaded for VELO itself, for the transparent view that shows the three-dots menu
+// above website pages (#velo-menu), and for the separate detection window (#velo-detection=...).
 const isMenuView = window.location.hash === '#velo-menu'
+const detectionPopoutMode = readDetectionPopoutMode()
 if (isMenuView) document.documentElement.classList.add('velo-menu-view')
 // Incognito windows (and their menu) use the night theme defined in index.css.
 if (isIncognitoWindow) document.documentElement.classList.add('velo-incognito')
 
 createRoot(container).render(
   <StrictMode>
-    {isMenuView ? <AppMenuPanel /> : <App />}
+    {isMenuView ? (
+      <AppMenuPanel />
+    ) : detectionPopoutMode !== null ? (
+      <DetectionPopout initialMode={detectionPopoutMode} />
+    ) : (
+      <App />
+    )}
   </StrictMode>
 )

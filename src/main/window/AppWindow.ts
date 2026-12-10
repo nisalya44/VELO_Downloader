@@ -9,11 +9,13 @@ import {
 import { join } from 'node:path'
 import type { AccountState } from '@shared/account'
 import type { BrowserEvent } from '@shared/browser'
+import type { DetectionMode } from '@shared/detection'
 import type { DownloadItemView } from '@shared/downloads'
 import type { ScheduleState } from '@shared/schedule'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { SecurityReport } from '@shared/types'
 import { AppMenuOverlay } from './AppMenuOverlay'
+import { DetectionPopout } from './DetectionPopout'
 import { LayoutController } from './LayoutController'
 import { createUiTrustPolicy, type UiTrustPolicy } from './UiTrustPolicy'
 
@@ -74,6 +76,8 @@ export class AppWindow {
   private readonly resizeListeners = new Set<() => void>()
   private readonly closedListeners = new Set<() => void>()
   private readonly focusListeners = new Set<() => void>()
+  /** The detection list in its own smaller window, while one is open. */
+  private popout: DetectionPopout | null = null
   /** The page this window's UI loads (the incognito UI has ?mode=incognito). */
   private readonly entryUrl: string
   private showTimer: NodeJS.Timeout | null = null
@@ -151,6 +155,33 @@ export class AppWindow {
     this.win.focus()
   }
 
+  /** Opens the detection list in a separate window (or brings the open one forward). */
+  openDetectionPopout(mode: DetectionMode): void {
+    if (this.disposed || this.win.isDestroyed()) return
+
+    if (this.popout === null) {
+      this.popout = new DetectionPopout({
+        parent: this.win,
+        trust: this.trust,
+        entryUrl: this.entryUrl,
+        webPreferences: UI_WEB_PREFERENCES,
+        background: this.incognito ? INCOGNITO_BACKGROUND : BACKGROUND,
+        symbolColor: this.incognito ? '#9C93AA' : '#A1A1B5',
+        title: this.incognito ? 'VELO Incognito - Detection' : 'VELO - Detection',
+        onClosed: () => {
+          this.popout = null
+        }
+      })
+    }
+
+    this.popout.show(mode)
+  }
+
+  /** True only for the detection window's own view, while it shows a trusted VELO page. */
+  isDetectionPopoutSender(sender: WebContents): boolean {
+    return this.popout?.isSender(sender) ?? false
+  }
+
   /**
    * True only for the trusted UI view's WebContents, and only while it is
    * actually showing a trusted VELO page.
@@ -196,6 +227,11 @@ export class AppWindow {
   sendToUi(event: BrowserEvent): void {
     const contents = this.uiView.webContents
     if (!this.disposed && !contents.isDestroyed()) contents.send(IpcChannels.browserEvent, event)
+
+    // The detection window follows this window's tabs and media; the rest is for the main UI only.
+    if (event.type === 'state' || event.type === 'media-state') {
+      this.popout?.send(IpcChannels.browserEvent, event)
+    }
   }
 
   sendAccountState(state: AccountState): void {
@@ -247,6 +283,8 @@ export class AppWindow {
     this.disposed = true
     this.resizeListeners.clear()
     this.appMenu.dispose()
+    this.popout?.dispose()
+    this.popout = null
 
     if (this.showTimer) {
       clearTimeout(this.showTimer)
@@ -269,6 +307,9 @@ export class AppWindow {
   private showWindow(): void {
     if (this.disposed || this.win.isDestroyed() || this.win.isVisible()) return
     this.win.show()
+    // Opening VELO puts the keyboard in the address bar, ready to type.
+    this.focusUi()
+    this.sendToUi({ type: 'command', command: 'focus-address' })
   }
 
   private fitUiView(): void {

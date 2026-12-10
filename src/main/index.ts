@@ -43,6 +43,7 @@ import { GoogleAccountService } from './account/GoogleAccountService.ts'
 import { loadGoogleOAuthConfig } from './account/googleOAuthConfig.ts'
 import { registerAccountHandlers } from './ipc/registerAccountHandlers.ts'
 import { registerAppMenuHandlers } from './ipc/registerAppMenuHandlers.ts'
+import { registerDetectionHandlers } from './ipc/registerDetectionHandlers.ts'
 
 let hub: WindowHub | null = null
 let quitReady = false
@@ -279,6 +280,7 @@ async function bootstrap(): Promise<void> {
   registerIpcHandlers(windows)
   registerBrowserHandlers(windows)
   registerAppMenuHandlers(windows)
+  registerDetectionHandlers(windows)
   registerDownloadIpcHandlers(windows, manager, mediaDetection, downloadFileManager)
   registerExtractorIpcHandlers(windows, windows.tabLookup, extractorService, manager, downloadFileManager, history, scheduler)
   registerScheduleIpcHandlers(windows, scheduler)

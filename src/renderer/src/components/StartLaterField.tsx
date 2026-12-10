@@ -2,6 +2,7 @@ import { fromLocalInputValue, toLocalInputValue } from '@shared/schedule'
 import { describeWhen } from '../lib/scheduleFormat'
 import { ClockIcon } from './ui/Icons'
 import { fieldClass } from './ui/primitives'
+import { CheckOption } from './ui/CheckOption'
 
 /** A suggested start time: the next full hour, and never closer than ten minutes from now. */
 export function suggestedStart(now: number): number {
@@ -24,18 +25,16 @@ export function StartLaterField({ value, onChange, disabled = false }: StartLate
   const later = value !== null
   return (
     <div className="app-no-drag text-xs text-velo-text">
-      <label className="flex items-center gap-2">
-        <input
-          type="checkbox"
-          checked={later}
-          disabled={disabled}
-          onChange={(event) => onChange(event.target.checked ? suggestedStart(Date.now()) : null)}
-        />
-        <ClockIcon size={13} className="text-velo-muted" />
-        <span>Start at a set time</span>
-      </label>
+      <CheckOption
+        checked={later}
+        disabled={disabled}
+        onChange={(checked) => onChange(checked ? suggestedStart(Date.now()) : null)}
+        icon={<ClockIcon size={14} />}
+      >
+        Start at a set time
+      </CheckOption>
       {later ? (
-        <div className="mt-2 space-y-1.5 pl-6">
+        <div className="mt-2 space-y-1.5 pl-2">
           <input
             type="datetime-local"
             aria-label="Start date and time"

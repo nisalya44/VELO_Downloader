@@ -70,3 +70,21 @@ test('counts match each chip', () => {
     failed: 2
   })
 })
+test('search counts ignore capitalisation and narrow every filter count', async () => {
+  // @ts-ignore -- Node's built-in TypeScript loader needs the explicit .ts extension
+  const { countDownloadsByFilter, filterDownloads } = await import('../src/shared/downloads.ts')
+  const make = (id: string, fileName: string, status: string) =>
+    ({ id, fileName, status, resolution: null, container: 'mp4', createdAt: 1 }) as never
+  const items = [
+    make('1', 'Kalyani (Official).mp4', 'completed'),
+    make('2', 'other song.mp4', 'completed'),
+    make('3', 'KALYANI live.mp4', 'failed')
+  ]
+
+  assert.equal(filterDownloads(items, 'all', 'kalyani').length, 2)
+  const counts = countDownloadsByFilter(items, 'KaLyAnI')
+  assert.equal(counts.all, 2)
+  assert.equal(counts.completed, 1)
+  assert.equal(counts.failed, 1)
+  assert.equal(countDownloadsByFilter(items).all, 3)
+})

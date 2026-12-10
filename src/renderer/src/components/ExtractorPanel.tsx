@@ -8,6 +8,7 @@ import { PlaylistPicker } from './PlaylistPicker'
 import { StartLaterField } from './StartLaterField'
 import { AlertIcon, DownloadIcon, SearchIcon } from './ui/Icons'
 import { Badge, fieldClass } from './ui/primitives'
+import { CheckOption } from './ui/CheckOption'
 
 export type ExtractorSource =
   | { kind: 'tab'; tabId: string; hasPage: boolean }
@@ -380,22 +381,21 @@ export function ExtractorPanel({ source, autoScan }: { source: ExtractorSource; 
             view.captions.length > 0 ? (
               <fieldset disabled={busy} className="mt-3 min-w-0 space-y-1.5">
                 <legend className="text-[10px] tracking-wider text-velo-muted uppercase">Captions (SRT)</legend>
-                <div className="max-h-28 min-w-0 space-y-1 overflow-x-hidden overflow-y-auto rounded-lg border border-velo-border px-3 py-2">
+                <div className="max-h-40 min-w-0 space-y-0.5 overflow-x-hidden overflow-y-auto rounded-lg border border-velo-border bg-velo-bg/40 p-1">
                   {view.captions.map((caption) => (
-                    <label key={caption.id} className="app-no-drag flex items-center gap-2 text-xs text-velo-text">
-                      <input
-                        type="checkbox"
-                        checked={captionIds.includes(caption.id)}
-                        onChange={(event) =>
-                          setCaptionIds((current) =>
-                            event.target.checked
-                              ? [...current, caption.id].slice(0, 20)
-                              : current.filter((id) => id !== caption.id)
-                          )
-                        }
-                      />
-                      <span className="min-w-0 truncate">{caption.label}</span>
-                    </label>
+                    <CheckOption
+                      key={caption.id}
+                      checked={captionIds.includes(caption.id)}
+                      onChange={(checked) =>
+                        setCaptionIds((current) =>
+                          checked
+                            ? [...current, caption.id].slice(0, 20)
+                            : current.filter((id) => id !== caption.id)
+                        )
+                      }
+                    >
+                      {caption.label}
+                    </CheckOption>
                   ))}
                 </div>
               </fieldset>
@@ -404,21 +404,16 @@ export function ExtractorPanel({ source, autoScan }: { source: ExtractorSource; 
             )
           ) : null}
 
-          <label className="app-no-drag mt-3 flex items-start gap-2 text-xs text-velo-text">
-            <input
-              type="checkbox"
+          <div className="mt-3">
+            <CheckOption
               checked={mergeThumbnail}
               disabled={busy}
-              onChange={(event) => setMergeThumbnail(event.target.checked)}
-              className="mt-0.5"
-            />
-            <span className="min-w-0">
+              onChange={setMergeThumbnail}
+              description="Turn off to save the video exactly as downloaded, with no cover picture added."
+            >
               Merge thumbnail into the file
-              <span className="block text-[11px] text-velo-muted">
-                Turn off to save the video exactly as downloaded, with no cover picture added.
-              </span>
-            </span>
-          </label>
+            </CheckOption>
+          </div>
 
           <div className="mt-3">
             <StartLaterField value={startAt} onChange={setStartAt} disabled={busy} />

@@ -59,7 +59,9 @@ export function DownloadsPage() {
   const [bulkBusy, setBulkBusy] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState<BulkDownloadAction | null>(null)
 
+  // The summary tiles always show the whole list; the filter chips follow the search text.
   const counts = useMemo(() => countDownloadsByFilter(items), [items])
+  const chipCounts = useMemo(() => countDownloadsByFilter(items, query), [items, query])
   const targets = useMemo(() => countBulkTargets(items), [items])
   const visible = useMemo(() => filterDownloads(items, filter, query), [items, filter, query])
 
@@ -193,6 +195,11 @@ export function DownloadsPage() {
               onChange={(event) => setQuery(event.target.value)}
               className="min-w-0 flex-1 bg-transparent text-sm text-velo-text outline-none select-text placeholder:text-velo-muted"
             />
+            {query.trim() !== '' ? (
+              <span role="status" className="shrink-0 text-xs text-velo-muted tabular-nums">
+                {visible.length} found
+              </span>
+            ) : null}
           </label>
 
           <div role="group" aria-label="Filter downloads" className="flex flex-wrap gap-1.5">
@@ -211,7 +218,7 @@ export function DownloadsPage() {
                   }`}
                 >
                   {entry.label}
-                  <span className="text-velo-muted tabular-nums">{counts[entry.id]}</span>
+                  <span className="text-velo-muted tabular-nums">{chipCounts[entry.id]}</span>
                 </button>
               )
             })}

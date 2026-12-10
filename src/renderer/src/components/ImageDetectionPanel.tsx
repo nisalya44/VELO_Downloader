@@ -4,6 +4,7 @@ import { formatBytes } from '../lib/format'
 import { useUiStore } from '../stores/uiStore'
 import { CheckIcon, DownloadIcon, ImageIcon } from './ui/Icons'
 import { fieldClass } from './ui/primitives'
+import { CheckMark } from './ui/CheckOption'
 
 interface ImageDetectionPanelProps {
   open: boolean
@@ -267,14 +268,16 @@ export function ImageDetectionPanel({ open, tab, onCountChange }: ImageDetection
             className={`rounded-lg border bg-velo-card px-3 py-2.5 ${ticked ? 'border-velo-accent/60' : 'border-velo-border'}`}
           >
             <div className="flex items-start gap-3">
-              <label className="app-no-drag flex shrink-0 items-center pt-1">
+              <label className="app-no-drag relative flex shrink-0 cursor-pointer items-center pt-1 has-[:focus-visible]:rounded has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-velo-accent-hover">
                 <input
                   type="checkbox"
+                  className="sr-only"
                   aria-label={`Select ${image.name}`}
                   checked={ticked}
                   disabled={adding}
                   onChange={() => toggle(image.id)}
                 />
+                <CheckMark checked={ticked} />
               </label>
               <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-velo-border bg-velo-surface text-velo-muted">
                 {image.previewUrl !== null ? (

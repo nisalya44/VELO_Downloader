@@ -48,7 +48,8 @@ export const IpcChannels = {
   scheduleGet: 'schedule:get',
   scheduleSetWindow: 'schedule:set-window',
   scheduleSetStart: 'schedule:set-start',
-  scheduleChanged: 'schedule:changed'
+  scheduleChanged: 'schedule:changed',
+  detectionPopOut: 'detection:pop-out'
 } as const
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels]

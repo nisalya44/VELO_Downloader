@@ -34,7 +34,8 @@ export const useUiStore = create<UiState>()((set) => ({
   detectionOpen: false,
   detectionMode: 'video',
   notice: null,
-  addressFocusRequest: 0,
+  // Starts at 1 so the Toolbar treats opening VELO as a request to focus the address bar.
+  addressFocusRequest: 1,
   setView: (view) => set({ view }),
   requestAddressFocus: () =>
     set((state) => ({ addressFocusRequest: state.addressFocusRequest + 1 })),

@@ -7,6 +7,7 @@ import type { ScheduleApi } from './schedule'
 import type { ImagesApi } from './images'
 import type { AccountApi } from './account'
 import type { AppMenuApi } from './appMenu'
+import type { DetectionApi } from './detection'
 
 export interface AppInfo {
   name: string
@@ -51,4 +52,5 @@ export interface VeloApi {
   images: ImagesApi
   account: AccountApi
   appMenu: AppMenuApi
+  detection: DetectionApi
 }
