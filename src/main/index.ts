@@ -1,5 +1,5 @@
 import { app, dialog, Menu, nativeImage, session, shell } from 'electron'
-import { BROWSER_PARTITION, createBrowserSession } from './browser/browserSession'
+import { BROWSER_PARTITION, INCOGNITO_PARTITION, createBrowserSession, type BrowserSessionHooks } from './browser/browserSession'
 import { TabManager } from './browser/TabManager'
 import { MediaDetectionCoordinator } from './media/MediaDetectionCoordinator'
 import { Html5MediaDetector } from './media/Html5MediaDetector'
@@ -7,6 +7,8 @@ import { registerBrowserHandlers } from './ipc/registerBrowserHandlers'
 import { registerIpcHandlers } from './ipc/registerHandlers'
 import { ShutdownCoordinator } from './services/ShutdownCoordinator'
 import { AppWindow } from './window/AppWindow'
+import { WindowHub } from './window/WindowHub'
+import type { Session } from 'electron'
 import { join } from 'node:path'
 import type { DownloadRepository } from './downloads/DownloadRepository'
 import { SafeStorageDownloadSecretVault } from './downloads/SafeStorageDownloadSecretVault'
@@ -37,9 +39,9 @@ import { registerImageIpcHandlers } from './ipc/registerImageHandlers.ts'
 import { GoogleAccountService } from './account/GoogleAccountService.ts'
 import { loadGoogleOAuthConfig } from './account/googleOAuthConfig.ts'
 import { registerAccountHandlers } from './ipc/registerAccountHandlers.ts'
+import { registerAppMenuHandlers } from './ipc/registerAppMenuHandlers.ts'
 
-let appWindow: AppWindow | null = null
-let tabManager: TabManager | null = null
+let hub: WindowHub | null = null
 let quitReady = false
 let shutdownAttemptInProgress = false
 let downloadRepository: DownloadRepository | null = null
@@ -184,21 +186,12 @@ async function bootstrap(): Promise<void> {
   await manager.initialize()
   manager.subscribe(createDownloadRecorder(history, manager.list()))
 
-  appWindow = new AppWindow(() => app.quit(), () => quitReady)
-
-  const browserSession = createBrowserSession({
-    onDownloadIntercepted: (info, webContentsId) => tabManager?.handleInterceptedDownload(info, webContentsId),
-    claimDownload: (item) => browserDownloads.claim(item),
-    onMediaRequest: (candidate, webContentsId) => tabManager?.handleMediaRequest(candidate, webContentsId),
-    onCaptionRequest: (url, webContentsId) => tabManager?.handleCaptionRequest(url, webContentsId),
-    onStreamingActivity: (activity, webContentsId) =>
-      tabManager?.handleStreamingActivity(activity, webContentsId)
-  })
   const mediaDetection = new MediaDetectionCoordinator()
 
   const html5MediaDetector = new Html5MediaDetector(mediaDetection, {
     onSnapshot: (snapshot) => {
-      appWindow?.sendToUi({
+      // Only the window that owns the tab shows its media.
+      hub?.contextForTab(snapshot.tabId)?.window.sendToUi({
         type: 'media-state',
         snapshot
       })
@@ -208,30 +201,78 @@ async function bootstrap(): Promise<void> {
     }
   })
 
-  tabManager = new TabManager({
-    host: appWindow,
-    layout: appWindow.layout,
-    session: browserSession,
-    mediaDetection,
-    html5MediaDetector,
-    onPageVisited: (url) => recordVisit(history, url),
-    onPageTitled: (url, title) => {
-      const safe = historyUrl(url)
-      if (safe !== null) history.retitle(safe, title)
+  /**
+   * Website-session events name the WebContents they came from; they go to the window that owns it.
+   * Without one, they go to the most recently used window of the same kind (normal or incognito).
+   */
+  const sessionHooks = (incognito: boolean): BrowserSessionHooks => {
+    const tabsFor = (webContentsId: number | null): TabManager | null =>
+      (webContentsId !== null ? hub?.tabsForWebContents(webContentsId) : null) ?? hub?.latest(incognito)?.tabs ?? null
+    return {
+      onDownloadIntercepted: (info, webContentsId) => tabsFor(webContentsId)?.handleInterceptedDownload(info, webContentsId),
+      claimDownload: (item) => browserDownloads.claim(item),
+      onMediaRequest: (candidate, webContentsId) => tabsFor(webContentsId)?.handleMediaRequest(candidate, webContentsId),
+      onCaptionRequest: (url, webContentsId) => tabsFor(webContentsId)?.handleCaptionRequest(url, webContentsId),
+      onStreamingActivity: (activity, webContentsId) =>
+        tabsFor(webContentsId)?.handleStreamingActivity(activity, webContentsId)
     }
+  }
+
+  const browserSession = createBrowserSession(sessionHooks(false))
+  // The incognito session is set up the first time an incognito window opens.
+  let incognitoSession: Session | null = null
+
+  const windows = new WindowHub((incognito) => {
+    const window = new AppWindow(
+      () => app.quit(),
+      // Closing one window just closes it; closing the last one quits VELO through the safe shutdown.
+      () => quitReady || (hub?.count() ?? 0) > 1,
+      { incognito }
+    )
+    if (incognito && incognitoSession === null) {
+      incognitoSession = createBrowserSession(sessionHooks(true), INCOGNITO_PARTITION)
+    }
+    const tabs = new TabManager({
+      host: window,
+      layout: window.layout,
+      session: incognito && incognitoSession !== null ? incognitoSession : browserSession,
+      mediaDetection,
+      html5MediaDetector,
+      // Incognito pages are never written to history.
+      onPageVisited: incognito ? undefined : (url) => recordVisit(history, url),
+      onPageTitled: incognito
+        ? undefined
+        : (url, title) => {
+            const safe = historyUrl(url)
+            if (safe !== null) history.retitle(safe, title)
+          },
+      onWindowRequested: (wantIncognito) => hub?.open(wantIncognito)
+    })
+    return { window, tabs, incognito, focusedAt: Date.now() }
+  })
+  hub = windows
+
+  // When the last incognito window closes, its cookies, cache and site data are wiped.
+  windows.onIncognitoGone(() => {
+    const ses = incognitoSession
+    if (ses === null) return
+    void Promise.all([ses.clearStorageData(), ses.clearCache(), ses.clearAuthCache()]).catch((error: unknown) => {
+      console.warn('[VELO] Could not clear incognito data:', error)
+    })
   })
 
-  shutdown.register('browser-tabs', () => tabManager?.disposeAll())
+  shutdown.register('browser-tabs', () => hub?.disposeAllTabs())
   shutdown.register('html5-media-detector', () => html5MediaDetector.dispose())
   shutdown.register('media-detection', () => mediaDetection.dispose())
 
-  registerIpcHandlers(appWindow)
-  registerBrowserHandlers(appWindow, tabManager)
-  registerDownloadIpcHandlers(appWindow, manager, mediaDetection, downloadFileManager)
-  registerExtractorIpcHandlers(appWindow, tabManager, extractorService, manager, downloadFileManager, history)
-  registerImageIpcHandlers(appWindow, tabManager, imageService, manager, downloadFileManager, history)
-  registerSettingsIpcHandlers(appWindow, downloadLocation, history)
-  registerHistoryIpcHandlers(appWindow, history)
+  registerIpcHandlers(windows)
+  registerBrowserHandlers(windows)
+  registerAppMenuHandlers(windows)
+  registerDownloadIpcHandlers(windows, manager, mediaDetection, downloadFileManager)
+  registerExtractorIpcHandlers(windows, windows.tabLookup, extractorService, manager, downloadFileManager, history)
+  registerImageIpcHandlers(windows, windows.tabLookup, imageService, manager, downloadFileManager, history)
+  registerSettingsIpcHandlers(windows, downloadLocation, history)
+  registerHistoryIpcHandlers(windows, history)
 
   // Google account for VELO itself. The client ID comes from VELO_GOOGLE_CLIENT_ID (+ _SECRET) or a
   // google-oauth.json file; see GOOGLE_SIGN_IN.md. Without one, sign-in explains how to set it up.
@@ -242,11 +283,11 @@ async function bootstrap(): Promise<void> {
     }),
     file: join(app.getPath('userData'), 'google-account.json'),
     openExternal: (url) => shell.openExternal(url),
-    onChange: (state) => appWindow?.sendAccountState(state)
+    onChange: (state) => hub?.sendAccountState(state)
   })
   shutdown.register('google-account', () => googleAccount.dispose())
-  registerAccountHandlers(appWindow, googleAccount)
-  appWindow.open()
+  registerAccountHandlers(windows, googleAccount)
+  windows.open(false)
 }
 
 
@@ -268,24 +309,23 @@ async function handleShutdownFailure(details: string): Promise<void> {
     if (result.response === 0) {
       app.quit()
     } else {
-      appWindow?.focus()
+      hub?.focus()
     }
   } catch (error) {
     shutdownAttemptInProgress = false
     console.error('[VELO] Unable to display shutdown failure dialog:', error)
-    appWindow?.focus()
+    hub?.focus()
   }
 }
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
 } else {
-  app.on('second-instance', () => appWindow?.focus())
+  app.on('second-instance', () => hub?.focus())
   app.on('window-all-closed', () => app.quit())
   app.on('before-quit', (event) => {
     if (quitReady) {
-      appWindow?.dispose()
-      appWindow = null
+      hub?.disposeAllWindows()
       return
     }
 

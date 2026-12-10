@@ -51,6 +51,8 @@ export interface TabManagerOptions {
   /** A tab's page address changed. Used for history. */
   onPageVisited?: (url: string) => void
   onPageTitled?: (url: string, title: string) => void
+  /** Ctrl+N / Ctrl+Shift+N while a website has focus: open a new normal or incognito window. */
+  onWindowRequested?: (incognito: boolean) => void
 }
 
 interface TabRecord {
@@ -86,6 +88,7 @@ export class TabManager {
   private readonly onDownloadRequested: TabManagerOptions['onDownloadRequested']
   private readonly onPageVisited: TabManagerOptions['onPageVisited']
   private readonly onPageTitled: TabManagerOptions['onPageTitled']
+  private readonly onWindowRequested: TabManagerOptions['onWindowRequested']
   private readonly tabs = new Map<string, TabRecord>()
   private readonly unsubscribeLayout: () => void
   private activeId: string
@@ -106,6 +109,7 @@ export class TabManager {
     this.onDownloadRequested = options.onDownloadRequested
     this.onPageVisited = options.onPageVisited
     this.onPageTitled = options.onPageTitled
+    this.onWindowRequested = options.onWindowRequested
 
     const first = this.createRecord()
     this.tabs.set(first.id, first)
@@ -187,6 +191,11 @@ export class TabManager {
       if (view !== null && !view.webContents.isDestroyed() && view.webContents.id === webContentsId) return record.id
     }
     return null
+  }
+
+  /** True when this window owns the tab (tab ids are unique across all windows). */
+  ownsTab(tabId: string): boolean {
+    return !this.disposed && this.tabs.has(tabId)
   }
 
   newTab(input?: string, options: { activate?: boolean; after?: string } = {}): string | null {
@@ -814,8 +823,20 @@ export class TabManager {
         this.focusAddressBar()
       } else if (key === 'j') {
         this.host.sendToUi({ type: 'command', command: 'open-downloads' })
-      } else if (key === 'r') this.reload()
+      } else if (key === 'h') {
+        this.host.sendToUi({ type: 'command', command: 'open-history' })
+      } else if (key === 'n') this.onWindowRequested?.(false)
+      else if (key === 'r') this.reload()
       else return false
+      return true
+    }
+    if (input.control && input.shift && !input.alt && key === 'n') {
+      this.onWindowRequested?.(true)
+      return true
+    }
+    // Ctrl+Shift+Delete: delete browsing data (the History page holds the clear buttons).
+    if (input.control && input.shift && !input.alt && key === 'delete') {
+      this.host.sendToUi({ type: 'command', command: 'open-history' })
       return true
     }
     if (key === 'f5' && !input.control && !input.alt) {

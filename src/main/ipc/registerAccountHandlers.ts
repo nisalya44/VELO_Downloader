@@ -3,14 +3,14 @@ import type { AccountState } from '@shared/account'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { GoogleAccountService } from '../account/GoogleAccountService'
 import { showAccountMenu } from '../account/accountMenu'
-import type { AppWindow } from '../window/AppWindow'
+import type { WindowHub } from '../window/WindowHub'
 
 /**
  * Account commands from the trusted UI. Every handler checks that the sender is the UI view's
  * top frame. None of them accepts a payload: the renderer can only ask for sign-in, never supply
  * an address, token or profile.
  */
-export function registerAccountHandlers(appWindow: AppWindow, account: GoogleAccountService): void {
+export function registerAccountHandlers(appWindow: WindowHub, account: GoogleAccountService): void {
   const isTrusted = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
     appWindow.isUiSender(event.sender) && event.senderFrame?.parent === null
 

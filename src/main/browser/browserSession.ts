@@ -13,6 +13,12 @@ import type { EmbeddedStreamingActivityInput } from '../media/NetworkMediaDetect
 export const BROWSER_PARTITION = 'persist:velo-browser'
 
 /**
+ * Incognito windows share one in-memory session (no "persist:" prefix, so nothing is written to
+ * disk). Its cookies, cache and site data are wiped when the last incognito window closes.
+ */
+export const INCOGNITO_PARTITION = 'velo-incognito'
+
+/**
  * A download that a web page tried to start by itself. Phase 3 refuses it; Phase 5 hands
  * this to the download manager, which owns the recoverable download journal.
  */
@@ -36,8 +42,8 @@ export interface BrowserSessionHooks {
 }
 
 /** Configures the website session once: deny-by-default permissions, normal user agent, download interception. */
-export function createBrowserSession(hooks: BrowserSessionHooks): Session {
-  const ses = session.fromPartition(BROWSER_PARTITION)
+export function createBrowserSession(hooks: BrowserSessionHooks, partition: string = BROWSER_PARTITION): Session {
+  const ses = session.fromPartition(partition)
 
   // Websites get no camera, microphone, location, notifications, devices or clipboard access.
   const isHttpOrHttps = (rawUrl: string | undefined): boolean => {

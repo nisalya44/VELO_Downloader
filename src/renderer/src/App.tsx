@@ -37,13 +37,26 @@ function renderPage(view: Exclude<AppView, 'browser'>): ReactNode {
 }
 
 /**
- * Ctrl+T new tab, Ctrl+W close tab, Ctrl+L address bar, Ctrl+J downloads.
+ * Ctrl+T new tab, Ctrl+W close tab, Ctrl+L address bar, Ctrl+J downloads, Ctrl+H history,
+ * Ctrl+N new window, Ctrl+Shift+N new incognito window, Ctrl+Shift+Delete delete browsing data.
  * While VELO's UI has focus, commands are sent to the main process.
  * Website-focused shortcuts are handled separately by the main process.
  */
 function useShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
+      // Ctrl+Shift+Delete: delete browsing data (clearing lives on the History page).
+      if (event.ctrlKey && event.shiftKey && !event.altKey && event.key === 'Delete') {
+        event.preventDefault()
+        useUiStore.getState().setView('history')
+        return
+      }
+      // Ctrl+Shift+N: new incognito window.
+      if (event.ctrlKey && event.shiftKey && !event.altKey && event.key.toLowerCase() === 'n') {
+        event.preventDefault()
+        window.velo.appMenu.run('new-incognito')
+        return
+      }
       if (!event.ctrlKey || event.altKey || event.shiftKey) return
 
       const key = event.key.toLowerCase()
@@ -66,6 +79,12 @@ function useShortcuts(): void {
       } else if (key === 'j') {
         event.preventDefault()
         useUiStore.getState().setView('downloads')
+      } else if (key === 'n') {
+        event.preventDefault()
+        window.velo.appMenu.run('new-window')
+      } else if (key === 'h') {
+        event.preventDefault()
+        useUiStore.getState().setView('history')
       }
     }
 

@@ -6,6 +6,7 @@ import type { ImagesApi } from '@shared/images'
 import type { SettingsApi } from '@shared/settings'
 import type { HistoryApi } from '@shared/history'
 import type { AccountApi, AccountState } from '@shared/account'
+import type { AppMenuAnchor, AppMenuApi } from '@shared/appMenu'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { VeloApi } from '@shared/types'
 
@@ -93,6 +94,22 @@ const account: AccountApi = {
   }
 }
 
+const appMenu: AppMenuApi = {
+  toggle: (anchor) => ipcRenderer.send(IpcChannels.appMenuToggle, anchor),
+  close: () => ipcRenderer.send(IpcChannels.appMenuClose),
+  run: (command) => ipcRenderer.send(IpcChannels.appMenuRun, command),
+  onStateChange: (listener) => {
+    const handler = (_event: IpcRendererEvent, open: boolean): void => listener(open === true)
+    ipcRenderer.on(IpcChannels.appMenuState, handler)
+    return () => ipcRenderer.removeListener(IpcChannels.appMenuState, handler)
+  },
+  onOpen: (listener) => {
+    const handler = (_event: IpcRendererEvent, anchor: AppMenuAnchor): void => listener(anchor)
+    ipcRenderer.on(IpcChannels.appMenuOpen, handler)
+    return () => ipcRenderer.removeListener(IpcChannels.appMenuOpen, handler)
+  }
+}
+
 // The ONLY surface the UI can reach. No raw ipcRenderer is ever exposed.
 const api: VeloApi = {
   getAppInfo: () => ipcRenderer.invoke(IpcChannels.appGetInfo),
@@ -105,7 +122,8 @@ const api: VeloApi = {
   images,
   settings,
   history,
-  account
+  account,
+  appMenu
 }
 
 contextBridge.exposeInMainWorld('velo', api)

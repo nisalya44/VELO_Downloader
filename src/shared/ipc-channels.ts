@@ -39,7 +39,12 @@ export const IpcChannels = {
   accountCancelSignIn: 'account:cancel-sign-in',
   accountSignOut: 'account:sign-out',
   accountShowMenu: 'account:show-menu',
-  accountChanged: 'account:changed'
+  accountChanged: 'account:changed',
+  appMenuToggle: 'app-menu:toggle',
+  appMenuClose: 'app-menu:close',
+  appMenuRun: 'app-menu:run',
+  appMenuState: 'app-menu:state',
+  appMenuOpen: 'app-menu:open'
 } as const
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels]

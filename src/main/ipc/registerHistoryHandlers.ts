@@ -1,16 +1,16 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron'
 import { IpcChannels } from '@shared/ipc-channels'
 import { historyClearSchema, historyRemoveSchema } from '@shared/schemas'
-import type { AppWindow } from '../window/AppWindow'
+import type { WindowHub } from '../window/WindowHub'
 import type { HistoryStore } from '../history/HistoryStore.ts'
 
-function requireTrusted(appWindow: AppWindow, event: IpcMainInvokeEvent): void {
+function requireTrusted(appWindow: WindowHub, event: IpcMainInvokeEvent): void {
   if (!appWindow.isUiSender(event.sender) || event.senderFrame?.parent !== null) {
     throw new Error('Untrusted IPC sender')
   }
 }
 
-export function registerHistoryIpcHandlers(appWindow: AppWindow, history: HistoryStore): void {
+export function registerHistoryIpcHandlers(appWindow: WindowHub, history: HistoryStore): void {
   ipcMain.handle(IpcChannels.historyList, (event) => {
     requireTrusted(appWindow, event)
     return history.list()

@@ -61,3 +61,131 @@
 .app-no-drag {
   -webkit-app-region: no-drag;
 }
+/* ---- VELO menu (three-dots button and its panel) ------------------------------------ */
+
+/* The menu view is transparent so the window shows through around the panel. */
+html.velo-menu-view body {
+  background: transparent;
+}
+
+.velo-menu-panel {
+  box-shadow: 0 18px 48px rgb(0 0 0 / 0.55), 0 2px 8px rgb(0 0 0 / 0.35);
+  transform-origin: top right;
+  animation: velo-menu-in 170ms cubic-bezier(0.2, 0.9, 0.3, 1.15);
+}
+
+@keyframes velo-menu-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.94);
+  }
+}
+
+/* Dots fold into the logo: the outer dots slide into the middle one, then the logo spins in. */
+.velo-menu-button svg * {
+  transform-box: view-box;
+  transform-origin: 10px 10px;
+}
+
+.velo-menu-dot {
+  transition: transform 180ms ease-in, opacity 120ms ease-in 80ms;
+}
+
+.velo-menu-logo {
+  opacity: 0;
+  transform: scale(0.2) rotate(-90deg);
+  transition: transform 260ms cubic-bezier(0.34, 1.56, 0.64, 1), opacity 140ms ease-out;
+}
+
+.velo-menu-button[data-open='true'] .velo-menu-dot-top {
+  transform: translateY(6px) scale(0.4);
+}
+
+.velo-menu-button[data-open='true'] .velo-menu-dot-bottom {
+  transform: translateY(-6px) scale(0.4);
+}
+
+.velo-menu-button[data-open='true'] .velo-menu-dot {
+  opacity: 0;
+}
+
+.velo-menu-button[data-open='true'] .velo-menu-dot-mid {
+  transform: scale(0.4);
+}
+
+.velo-menu-button[data-open='true'] .velo-menu-logo {
+  opacity: 1;
+  transform: scale(1) rotate(0deg);
+  transition-delay: 110ms;
+}
+
+/* Closing plays the other way round: the logo shrinks away first, then the dots spread back out. */
+.velo-menu-button[data-open='false'] .velo-menu-dot {
+  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1) 100ms, opacity 120ms ease-out 100ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .velo-menu-panel {
+    animation: none;
+  }
+
+  .velo-menu-button svg * {
+    transition-duration: 0ms !important;
+    transition-delay: 0ms !important;
+  }
+}
+
+/* ---- Incognito: the night theme --------------------------------------------------------- */
+
+/*
+ * Ink-black with a violet cast, and brass for the accent, like a lantern in a dark vault.
+ * Every velo-* colour utility reads these variables, so the whole window (and its menu) follows.
+ */
+html.velo-incognito {
+  --color-velo-bg: #08070b;
+  --color-velo-surface: #0f0d14;
+  --color-velo-card: #16131d;
+  --color-velo-border: #262131;
+  --color-velo-text: #e6e0ee;
+  --color-velo-muted: #8e86a0;
+  --color-velo-accent: #d4a85a;
+  --color-velo-accent-hover: #e5c07f;
+}
+
+/* The title bar wears faint diagonal stripes, the burglar's jumper. */
+html.velo-incognito .velo-titlebar {
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 12px,
+    rgb(255 255 255 / 0.022) 12px 24px
+  );
+}
+
+/* A single pool of lantern light behind the start page. */
+html.velo-incognito #page-slot {
+  background-image: radial-gradient(
+    ellipse 55% 45% at 50% 38%,
+    rgb(212 168 90 / 0.07),
+    transparent 70%
+  );
+}
+
+html.velo-incognito .velo-incognito-facts li {
+  padding-left: 14px;
+  position: relative;
+}
+
+html.velo-incognito .velo-incognito-facts li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 9999px;
+  background: var(--color-velo-border);
+}
+
+html.velo-incognito ::-webkit-scrollbar-thumb {
+  border-color: var(--color-velo-bg);
+}

@@ -3,8 +3,7 @@ import type { DownloadItemView } from '@shared/downloads'
 import type { ImageScanView } from '@shared/images'
 import { IpcChannels } from '@shared/ipc-channels'
 import { imageAddRequestSchema, imageScanTabSchema } from '@shared/schemas'
-import type { AppWindow } from '../window/AppWindow'
-import type { TabManager } from '../browser/TabManager'
+import type { TabLookup, WindowHub } from '../window/WindowHub'
 import type { DownloadManager } from '../downloads/DownloadManager.ts'
 import type { DownloadFileManager } from '../downloads/DownloadFileManager.ts'
 import type { HistoryStore } from '../history/HistoryStore.ts'
@@ -12,7 +11,7 @@ import { historyUrl } from '../history/historyEvents.ts'
 import { groupIntoFolder } from '../downloads/groupIntoFolder.ts'
 import type { ImageService } from '../images/ImageService.ts'
 
-function isTrustedSender(appWindow: AppWindow, event: IpcMainInvokeEvent): boolean {
+function isTrustedSender(appWindow: WindowHub, event: IpcMainInvokeEvent): boolean {
   return appWindow.isUiSender(event.sender) && event.senderFrame?.parent === null
 }
 
@@ -21,8 +20,8 @@ function isTrustedSender(appWindow: AppWindow, event: IpcMainInvokeEvent): boole
  * its pictures, and queues them by ID. Picture addresses never come back to the renderer.
  */
 export function registerImageIpcHandlers(
-  appWindow: AppWindow,
-  tabs: TabManager,
+  appWindow: WindowHub,
+  tabs: TabLookup,
   service: ImageService,
   manager: DownloadManager,
   fileManager: DownloadFileManager,

@@ -12,6 +12,7 @@ import type { BrowserEvent } from '@shared/browser'
 import type { DownloadItemView } from '@shared/downloads'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { SecurityReport } from '@shared/types'
+import { AppMenuOverlay } from './AppMenuOverlay'
 import { LayoutController } from './LayoutController'
 import { createUiTrustPolicy, type UiTrustPolicy } from './UiTrustPolicy'
 
@@ -19,6 +20,8 @@ import { createUiTrustPolicy, type UiTrustPolicy } from './UiTrustPolicy'
 const CUSTOM_TITLE_BAR = true
 const TITLE_BAR_HEIGHT = 40
 const BACKGROUND = '#0A0A0F'
+/** Incognito windows use the darker "night" palette; this matches --color-velo-bg there. */
+const INCOGNITO_BACKGROUND = '#08070B'
 const SHOW_FALLBACK_MS = 5000
 const MAX_RECOVERIES = 3
 
@@ -51,8 +54,16 @@ function describeUrl(raw: string): string {
  * Website views (one per tab) are added in Phase 3 and are owned by TabManager.
  * Untrusted content must never be shown inside the UI view.
  */
+export interface AppWindowOptions {
+  /** An incognito window: private session, no history, the incognito theme. */
+  incognito?: boolean
+}
+
 export class AppWindow {
   readonly layout = new LayoutController()
+  readonly incognito: boolean
+  /** The three-dots VELO menu, drawn in its own view above the website views. */
+  readonly appMenu: AppMenuOverlay
 
   private readonly win: BaseWindow
   private readonly uiView: WebContentsView
@@ -60,47 +71,61 @@ export class AppWindow {
   private readonly onClosed: () => void
   private readonly canClose: () => boolean
   private readonly resizeListeners = new Set<() => void>()
+  private readonly closedListeners = new Set<() => void>()
+  private readonly focusListeners = new Set<() => void>()
+  /** The page this window's UI loads (the incognito UI has ?mode=incognito). */
+  private readonly entryUrl: string
   private showTimer: NodeJS.Timeout | null = null
   private recoveries = 0
   private disposed = false
 
-  constructor(onClosed: () => void, canClose: () => boolean = () => true) {
+  constructor(onClosed: () => void, canClose: () => boolean = () => true, options: AppWindowOptions = {}) {
     this.onClosed = onClosed
     this.canClose = canClose
+    this.incognito = options.incognito === true
+    const background = this.incognito ? INCOGNITO_BACKGROUND : BACKGROUND
 
     const devServerUrl = app.isPackaged ? undefined : process.env['ELECTRON_RENDERER_URL']
     this.trust = createUiTrustPolicy({
       devServerUrl,
       rendererDir: join(__dirname, '../renderer')
     })
+    const entry = new URL(this.trust.entryUrl)
+    if (this.incognito) entry.searchParams.set('mode', 'incognito')
+    this.entryUrl = entry.href
 
     const frameOptions: BaseWindowConstructorOptions = CUSTOM_TITLE_BAR
       ? {
           titleBarStyle: 'hidden',
           titleBarOverlay: {
-            color: BACKGROUND,
-            symbolColor: '#A1A1B5',
+            color: background,
+            symbolColor: this.incognito ? '#9C93AA' : '#A1A1B5',
             height: TITLE_BAR_HEIGHT
           }
         }
       : {}
 
     this.win = new BaseWindow({
-      title: 'VELO',
+      title: this.incognito ? 'VELO Incognito' : 'VELO',
       width: 1360,
       height: 860,
       minWidth: 960,
       minHeight: 600,
       show: false,
-      backgroundColor: BACKGROUND,
+      backgroundColor: background,
       ...frameOptions
     })
 
     this.uiView = new WebContentsView({ webPreferences: UI_WEB_PREFERENCES })
 
-    this.uiView.setBackgroundColor(BACKGROUND)
+    this.uiView.setBackgroundColor(background)
     this.win.contentView.addChildView(this.uiView)
     this.fitUiView()
+
+    this.appMenu = new AppMenuOverlay(this.win, this.trust, this.entryUrl, UI_WEB_PREFERENCES, (open) => {
+      const ui = this.uiView.webContents
+      if (!this.disposed && !ui.isDestroyed()) ui.send(IpcChannels.appMenuState, open)
+    })
 
     this.hardenUiContents()
     this.wireWindowEvents()
@@ -112,10 +137,11 @@ export class AppWindow {
     contents.once('did-finish-load', () => this.showWindow())
     this.showTimer = setTimeout(() => this.showWindow(), SHOW_FALLBACK_MS)
 
-    contents.loadURL(this.trust.entryUrl).catch((error: unknown) => {
+    contents.loadURL(this.entryUrl).catch((error: unknown) => {
       console.error('[VELO] Failed to load UI:', error)
       this.showWindow()
     })
+    this.appMenu.load()
   }
 
   focus(): void {
@@ -146,7 +172,10 @@ export class AppWindow {
   // ---- What the browser engine (TabManager) needs from the window ----------------------
 
   addView(view: WebContentsView): void {
-    if (!this.disposed && !this.win.isDestroyed()) this.win.contentView.addChildView(view)
+    if (this.disposed || this.win.isDestroyed()) return
+    // A new website view would land on top of the open menu, so the menu closes first.
+    this.appMenu.close()
+    this.win.contentView.addChildView(view)
   }
 
   removeView(view: WebContentsView): void {
@@ -189,6 +218,20 @@ export class AppWindow {
     this.resizeListeners.add(listener)
   }
 
+  /** Runs once, after the window has closed and released its UI view. */
+  onWindowClosed(listener: () => void): void {
+    this.closedListeners.add(listener)
+  }
+
+  onWindowFocused(listener: () => void): void {
+    this.focusListeners.add(listener)
+  }
+
+  /** Closes this window (the normal close checks still apply). */
+  close(): void {
+    if (!this.disposed && !this.win.isDestroyed()) this.win.close()
+  }
+
   /**
    * Releases every child view. Child WebContents are NOT closed automatically
    * when a BaseWindow goes away, so they are closed explicitly here.
@@ -197,6 +240,7 @@ export class AppWindow {
     if (this.disposed) return
     this.disposed = true
     this.resizeListeners.clear()
+    this.appMenu.dispose()
 
     if (this.showTimer) {
       clearTimeout(this.showTimer)
@@ -248,8 +292,15 @@ export class AppWindow {
       this.onClosed()
     })
 
+    this.win.on('focus', () => {
+      for (const listener of this.focusListeners) listener()
+    })
+
     this.win.on('closed', () => {
       this.dispose()
+      const listeners = [...this.closedListeners]
+      this.closedListeners.clear()
+      for (const listener of listeners) listener()
     })
   }
 
@@ -323,6 +374,6 @@ export class AppWindow {
     if (this.recoveries >= MAX_RECOVERIES) return
 
     this.recoveries += 1
-    contents.loadURL(this.trust.entryUrl).catch(() => undefined)
+    contents.loadURL(this.entryUrl).catch(() => undefined)
   }
 }

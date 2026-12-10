@@ -1,16 +1,16 @@
 import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, type OpenDialogOptions } from 'electron'
 import { IpcChannels } from '@shared/ipc-channels'
-import type { AppWindow } from '../window/AppWindow'
+import type { WindowHub } from '../window/WindowHub'
 import type { DownloadLocation } from '../downloads/DownloadLocation.ts'
 import type { HistoryStore } from '../history/HistoryStore.ts'
 
-function requireTrusted(appWindow: AppWindow, event: IpcMainInvokeEvent): void {
+function requireTrusted(appWindow: WindowHub, event: IpcMainInvokeEvent): void {
   if (!appWindow.isUiSender(event.sender) || event.senderFrame?.parent !== null) {
     throw new Error('Untrusted IPC sender')
   }
 }
 
-export function registerSettingsIpcHandlers(appWindow: AppWindow, location: DownloadLocation, history: HistoryStore): void {
+export function registerSettingsIpcHandlers(appWindow: WindowHub, location: DownloadLocation, history: HistoryStore): void {
   const change = async (directory: string | null) => {
     const view = await location.change(directory)
     history.add('activity', 'Download location changed', view.path)

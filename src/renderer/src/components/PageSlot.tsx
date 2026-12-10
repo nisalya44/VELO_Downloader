@@ -3,6 +3,8 @@ import { useTabsStore } from '../stores/tabsStore'
 import { useUiStore } from '../stores/uiStore'
 import { ArrowRightIcon, SearchIcon } from './ui/Icons'
 import { Badge, PhaseBadge } from './ui/primitives'
+import { isIncognitoWindow } from '../lib/windowMode'
+import { VeloMark } from './VeloMark'
 
 const UPCOMING_FEATURES = [
   {
@@ -75,18 +77,19 @@ export function PageSlot() {
     >
       <div className="flex w-full max-w-2xl flex-col items-center px-8 py-12 text-center">
         <div className="flex items-center gap-4">
-          <svg width="48" height="48" viewBox="0 0 20 20" aria-hidden="true">
-            <rect width="20" height="20" rx="6" fill="var(--color-velo-accent)" />
-            <path d="M8 6.2v7.6a.6.6 0 0 0 .92.5l6-3.8a.6.6 0 0 0 0-1l-6-3.8A.6.6 0 0 0 8 6.2z" fill="#0a0a0f" />
-          </svg>
+          <VeloMark size={48} />
 
           <div className="text-left">
             <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-3xl font-semibold tracking-[0.2em] text-velo-text">VELO</h1>
+              <h1 className="text-3xl font-semibold tracking-[0.2em] text-velo-text">
+                {isIncognitoWindow ? 'INCOGNITO' : 'VELO'}
+              </h1>
               <Badge tone={statusTone}>{statusLabel}</Badge>
             </div>
             <p className="mt-1 text-sm text-velo-muted">
-              A fresh page for wherever you're headed.
+              {isIncognitoWindow
+                ? 'Slip in quietly. Nothing you open here goes into your history.'
+                : "A fresh page for wherever you're headed."}
             </p>
           </div>
         </div>
@@ -109,7 +112,9 @@ export function PageSlot() {
           You can also type directly into the address bar above.
         </p>
 
-        <div className="mt-12 grid w-full grid-cols-1 gap-3 sm:grid-cols-2">
+        {isIncognitoWindow ? <IncognitoFacts /> : null}
+
+        <div className={isIncognitoWindow ? 'hidden' : 'mt-12 grid w-full grid-cols-1 gap-3 sm:grid-cols-2'}>
           {UPCOMING_FEATURES.map((item) => (
             <section
               key={item.label}
@@ -131,5 +136,29 @@ export function PageSlot() {
         </p>
       </div>
     </main>
+  )
+}
+
+/** What incognito does and does not hide, stated plainly so nobody overestimates it. */
+function IncognitoFacts() {
+  return (
+    <div className="velo-incognito-facts mt-12 grid w-full grid-cols-1 gap-3 text-left sm:grid-cols-2">
+      <section className="rounded-xl border border-velo-border bg-velo-surface p-4">
+        <h2 className="text-sm font-medium text-velo-accent-hover">VELO won't keep</h2>
+        <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-velo-muted">
+          <li>The pages you visit here, in your history</li>
+          <li>Cookies, sign-ins and site data, once the last incognito window closes</li>
+          <li>Anything typed into forms on these pages</li>
+        </ul>
+      </section>
+      <section className="rounded-xl border border-velo-border bg-velo-surface p-4">
+        <h2 className="text-sm font-medium text-velo-text">Still visible to</h2>
+        <ul className="mt-2 space-y-1.5 text-xs leading-relaxed text-velo-muted">
+          <li>The websites you visit</li>
+          <li>Your network, employer or internet provider</li>
+          <li>Your Downloads list and the files you save, which VELO keeps</li>
+        </ul>
+      </section>
+    </div>
   )
 }

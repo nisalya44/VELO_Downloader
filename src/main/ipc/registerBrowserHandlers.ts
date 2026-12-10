@@ -5,25 +5,31 @@ import { IpcChannels } from '@shared/ipc-channels'
 import { addressInputSchema, newTabInputSchema, tabIdSchema } from '@shared/schemas'
 import type { TabManager } from '../browser/TabManager'
 import { showTabMenu } from '../browser/tabMenu'
-import type { AppWindow } from '../window/AppWindow'
+import type { WindowHub } from '../window/WindowHub'
 
 /**
- * Browser commands from the trusted UI. Every handler checks the sender is the UI view's
- * top frame and validates the payload. Website views have no preload, so they cannot reach these.
+ * Browser commands from the trusted UI. Every handler checks the sender is the top frame of a
+ * VELO window's UI view and validates the payload. Each window's UI only drives its own tabs.
+ * Website views have no preload, so they cannot reach these.
  */
-export function registerBrowserHandlers(appWindow: AppWindow, tabs: TabManager): void {
-  const isTrusted = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
-    appWindow.isUiSender(event.sender) && event.senderFrame?.parent === null
+export function registerBrowserHandlers(hub: WindowHub): void {
+  /** The tabs of the window that sent this message, or null for anyone else. */
+  const tabsOf = (event: IpcMainEvent | IpcMainInvokeEvent): TabManager | null => {
+    if (event.senderFrame?.parent !== null) return null
+    return hub.contextForSender(event.sender)?.tabs ?? null
+  }
 
   ipcMain.handle(IpcChannels.browserGetState, (event): BrowserState => {
-    if (!isTrusted(event)) throw new Error('Untrusted IPC sender')
+    const tabs = tabsOf(event)
+    if (tabs === null) throw new Error('Untrusted IPC sender')
     return tabs.getState()
   })
 
   ipcMain.handle(
     IpcChannels.mediaGetSnapshot,
     (event, payload: unknown): MediaDetectionSnapshot | null => {
-      if (!isTrusted(event)) throw new Error('Untrusted IPC sender')
+      const tabs = tabsOf(event)
+      if (tabs === null) throw new Error('Untrusted IPC sender')
 
       const parsed = tabIdSchema.safeParse(payload)
 
@@ -36,45 +42,37 @@ export function registerBrowserHandlers(appWindow: AppWindow, tabs: TabManager):
   )
 
   ipcMain.on(IpcChannels.browserNewTab, (event, payload: unknown) => {
-    if (!isTrusted(event)) return
+    const tabs = tabsOf(event)
     const parsed = newTabInputSchema.safeParse(payload)
-    if (parsed.success) tabs.newTab(parsed.data)
+    if (tabs !== null && parsed.success) tabs.newTab(parsed.data)
   })
 
   ipcMain.on(IpcChannels.browserCloseTab, (event, payload: unknown) => {
-    if (!isTrusted(event)) return
+    const tabs = tabsOf(event)
     const parsed = tabIdSchema.safeParse(payload)
-    if (parsed.success) tabs.closeTab(parsed.data)
+    if (tabs !== null && parsed.success) tabs.closeTab(parsed.data)
   })
 
   ipcMain.on(IpcChannels.browserActivateTab, (event, payload: unknown) => {
-    if (!isTrusted(event)) return
+    const tabs = tabsOf(event)
     const parsed = tabIdSchema.safeParse(payload)
-    if (parsed.success) tabs.activateTab(parsed.data)
+    if (tabs !== null && parsed.success) tabs.activateTab(parsed.data)
   })
 
   ipcMain.on(IpcChannels.browserTabMenu, (event, payload: unknown) => {
-    if (!isTrusted(event)) return
+    const tabs = tabsOf(event)
     const parsed = tabIdSchema.safeParse(payload)
-    if (parsed.success) showTabMenu(tabs, parsed.data)
+    if (tabs !== null && parsed.success) showTabMenu(tabs, parsed.data)
   })
 
   ipcMain.on(IpcChannels.browserNavigate, (event, payload: unknown) => {
-    if (!isTrusted(event)) return
+    const tabs = tabsOf(event)
     const parsed = addressInputSchema.safeParse(payload)
-    if (parsed.success) tabs.navigate(parsed.data)
+    if (tabs !== null && parsed.success) tabs.navigate(parsed.data)
   })
 
-  ipcMain.on(IpcChannels.browserGoBack, (event) => {
-    if (isTrusted(event)) tabs.goBack()
-  })
-  ipcMain.on(IpcChannels.browserGoForward, (event) => {
-    if (isTrusted(event)) tabs.goForward()
-  })
-  ipcMain.on(IpcChannels.browserReload, (event) => {
-    if (isTrusted(event)) tabs.reload()
-  })
-  ipcMain.on(IpcChannels.browserStop, (event) => {
-    if (isTrusted(event)) tabs.stop()
-  })
+  ipcMain.on(IpcChannels.browserGoBack, (event) => tabsOf(event)?.goBack())
+  ipcMain.on(IpcChannels.browserGoForward, (event) => tabsOf(event)?.goForward())
+  ipcMain.on(IpcChannels.browserReload, (event) => tabsOf(event)?.reload())
+  ipcMain.on(IpcChannels.browserStop, (event) => tabsOf(event)?.stop())
 }

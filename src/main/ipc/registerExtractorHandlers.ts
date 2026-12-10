@@ -7,8 +7,7 @@ import {
   extractorProbeTabSchema,
   extractorProbeUrlSchema
 } from '@shared/schemas'
-import type { AppWindow } from '../window/AppWindow'
-import type { TabManager } from '../browser/TabManager'
+import type { TabLookup, WindowHub } from '../window/WindowHub'
 import type { DownloadManager } from '../downloads/DownloadManager.ts'
 import type { DownloadFileManager } from '../downloads/DownloadFileManager.ts'
 import type { HistoryStore } from '../history/HistoryStore.ts'
@@ -24,7 +23,7 @@ import {
 import type { ProbeCandidate } from '../extractor/embeddedPlayers.ts'
 import type { ExtractorService } from '../extractor/ExtractorService.ts'
 
-function isTrustedSender(appWindow: AppWindow, event: IpcMainInvokeEvent): boolean {
+function isTrustedSender(appWindow: WindowHub, event: IpcMainInvokeEvent): boolean {
   return appWindow.isUiSender(event.sender) && event.senderFrame?.parent === null
 }
 
@@ -39,8 +38,8 @@ function playlistCandidates(pageUrl: string): ProbeCandidate[] {
  * person typed, then queue a result by short-lived probe ID. Source URLs never come back.
  */
 export function registerExtractorIpcHandlers(
-  appWindow: AppWindow,
-  tabs: TabManager,
+  appWindow: WindowHub,
+  tabs: TabLookup,
   service: ExtractorService,
   manager: DownloadManager,
   fileManager: DownloadFileManager,

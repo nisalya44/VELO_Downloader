@@ -7,14 +7,14 @@ import {
   downloadBulkActionRequestSchema,
   mediaDownloadInputSchema
 } from '@shared/schemas'
-import type { AppWindow } from '../window/AppWindow'
+import type { WindowHub } from '../window/WindowHub'
 import { DownloadFileManager } from '../downloads/DownloadFileManager.ts'
 import { DownloadManager } from '../downloads/DownloadManager.ts'
 import { createMediaDownloadRecord } from '../downloads/createMediaDownloadRecord.ts'
 import { runBulkDownloadAction } from '../downloads/bulkActions.ts'
 import { MediaDetectionCoordinator } from '../media/MediaDetectionCoordinator.ts'
 
-function isTrustedSender(appWindow: AppWindow, event: IpcMainInvokeEvent): boolean {
+function isTrustedSender(appWindow: WindowHub, event: IpcMainInvokeEvent): boolean {
   return appWindow.isUiSender(event.sender) && event.senderFrame?.parent === null
 }
 
@@ -38,7 +38,7 @@ async function requireManagedCompletedFile(
 
 /** Registers download IPC. Raw media URLs and private download records never cross IPC. */
 export function registerDownloadIpcHandlers(
-  appWindow: AppWindow,
+  appWindow: WindowHub,
   manager: DownloadManager,
   mediaDetection: MediaDetectionCoordinator,
   fileManager: DownloadFileManager

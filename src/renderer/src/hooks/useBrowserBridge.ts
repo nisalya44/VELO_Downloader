@@ -95,6 +95,14 @@ export function useBrowserBridge(): void {
             useUiStore.getState().setView('downloads')
             break
 
+          case 'open-history':
+            useUiStore.getState().setView('history')
+            break
+
+          case 'open-settings':
+            useUiStore.getState().setView('settings')
+            break
+
           case 'show-browser':
             useUiStore.getState().setView('browser')
             break

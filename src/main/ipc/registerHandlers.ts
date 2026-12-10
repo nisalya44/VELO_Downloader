@@ -2,13 +2,13 @@ import { app, ipcMain, type IpcMainEvent, type IpcMainInvokeEvent } from 'electr
 import { IpcChannels } from '@shared/ipc-channels'
 import { pageBoundsSchema } from '@shared/schemas'
 import type { AppInfo, PageBounds, SecurityReport } from '@shared/types'
-import type { AppWindow } from '../window/AppWindow'
+import type { WindowHub } from '../window/WindowHub'
 
 /**
  * Registers every IPC handler. Each one rejects callers that are not the
  * top frame of the trusted UI view, and validates untrusted payloads.
  */
-export function registerIpcHandlers(appWindow: AppWindow): void {
+export function registerIpcHandlers(appWindow: WindowHub): void {
   const isTrusted = (event: IpcMainEvent | IpcMainInvokeEvent): boolean =>
     appWindow.isUiSender(event.sender) && event.senderFrame?.parent === null
 
@@ -29,18 +29,22 @@ export function registerIpcHandlers(appWindow: AppWindow): void {
 
   ipcMain.handle(IpcChannels.securityGetReport, (event): SecurityReport => {
     if (!isTrusted(event)) throw new Error('Untrusted IPC sender')
-    return appWindow.getSecurityReport()
+    const context = appWindow.contextForSender(event.sender)
+    if (context === null) throw new Error('Untrusted IPC sender')
+    return context.window.getSecurityReport()
   })
 
   ipcMain.handle(IpcChannels.layoutGetPageBounds, (event): PageBounds => {
     if (!isTrusted(event)) throw new Error('Untrusted IPC sender')
-    return appWindow.layout.getPageBounds()
+    const context = appWindow.contextForSender(event.sender)
+    if (context === null) throw new Error('Untrusted IPC sender')
+    return context.window.layout.getPageBounds()
   })
 
   ipcMain.on(IpcChannels.layoutSetPageBounds, (event, payload: unknown) => {
     if (!isTrusted(event)) return
     const parsed = pageBoundsSchema.safeParse(payload)
     if (!parsed.success) return
-    appWindow.layout.setPageBounds(parsed.data)
+    appWindow.contextForSender(event.sender)?.window.layout.setPageBounds(parsed.data)
   })
 }
