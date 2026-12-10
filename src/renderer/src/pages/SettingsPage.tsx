@@ -1,6 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import type { DownloadFolderView } from '@shared/settings'
 import { AlertIcon } from '../components/ui/Icons'
-import { Card, PageHeader, PhaseBadge, Switch, fieldClass } from '../components/ui/primitives'
+import { Card, PageHeader, Switch, fieldClass } from '../components/ui/primitives'
 import { CONCURRENCY_MAX, CONCURRENCY_MIN, clampConcurrency, parseHomePage } from '../lib/validation'
 import { useSettingsStore, type DefaultFormat, type DefaultQuality } from '../stores/settingsStore'
 import { useUiStore } from '../stores/uiStore'
@@ -51,9 +52,63 @@ function SettingRow({ title, description, children }: SettingRowProps) {
   )
 }
 
+const folderButtonClass =
+  'app-no-drag h-9 rounded-lg border border-velo-border bg-velo-card px-4 text-sm text-velo-text transition-colors enabled:hover:border-velo-accent disabled:cursor-not-allowed disabled:opacity-40'
+
+/** The download folder is saved by the main process, unlike the other settings on this page. */
+function DownloadFolderRow() {
+  const [folder, setFolder] = useState<DownloadFolderView | null>(null)
+  const [busy, setBusy] = useState(false)
+  const showNotice = useUiStore((state) => state.showNotice)
+
+  const run = async (request: () => Promise<DownloadFolderView>): Promise<void> => {
+    setBusy(true)
+    try {
+      setFolder(await request())
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'The download folder could not be changed.'
+      showNotice(message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    void run(() => window.velo.settings.getDownloadFolder())
+  }, [])
+
+  return (
+    <div className="px-5 py-4">
+      <p className="text-sm font-medium text-velo-text">Download folder</p>
+      <p className="mt-0.5 text-xs leading-relaxed text-velo-muted">
+        Choose a location and VELO saves everything in a VELO_Downloads folder there. Files you already have stay where they are.
+      </p>
+      <p className="mt-2 break-all text-xs text-velo-text select-text">{folder?.path ?? 'Loading...'}</p>
+      <div className="mt-3 flex gap-2">
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void run(() => window.velo.settings.chooseDownloadFolder())}
+          className={folderButtonClass}
+        >
+          Change location
+        </button>
+        <button
+          type="button"
+          disabled={busy || folder === null || folder.isDefault}
+          onClick={() => void run(() => window.velo.settings.resetDownloadFolder())}
+          className={folderButtonClass}
+        >
+          Use default location
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /**
- * Settings page. Values live in the existing in-memory settings store: they reset when VELO
- * restarts (saving is Phase 6) and each takes effect once the feature it controls exists.
+ * Settings page. Apart from the download folder, values live in the in-memory settings store: they reset
+ * when VELO restarts (saving is Phase 6) and each takes effect once the feature it controls exists.
  */
 export function SettingsPage() {
   const homePage = useSettingsStore((state) => state.homePage)
@@ -114,7 +169,7 @@ export function SettingsPage() {
         <div className="flex items-start gap-3 rounded-xl border border-velo-warning/30 bg-velo-warning/10 px-4 py-3 text-xs leading-relaxed text-velo-text">
           <AlertIcon size={16} className="mt-0.5 shrink-0 text-velo-warning" />
           <p>
-            Settings are held in memory only and reset when VELO restarts. Each one takes effect once the feature it
+            Apart from the download folder, settings are held in memory only and reset when VELO restarts. Each one takes effect once the feature it
             controls is built: the browser in Phase 3, downloads in Phase 5, and saved settings in Phase 6.
           </p>
         </div>
@@ -145,12 +200,7 @@ export function SettingsPage() {
         </Section>
 
         <Section title="Downloads">
-          <SettingRow
-            title="Download folder"
-            description="Where finished files are saved. Choosing a folder needs saved settings."
-          >
-            <PhaseBadge phase={6} />
-          </SettingRow>
+          <DownloadFolderRow />
 
           <SettingRow title="Default quality" description="The quality VELO suggests first when several are available.">
             <select

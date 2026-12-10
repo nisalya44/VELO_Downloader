@@ -1,4 +1,6 @@
-﻿import type { DownloadItemView, DownloadStageView, DownloadStatus } from '@shared/downloads'
+﻿import { basename, dirname } from 'node:path'
+import type { DownloadItemView, DownloadStageView, DownloadStatus } from '@shared/downloads'
+import { downloadKind } from '../../shared/downloads.ts'
 
 /**
  * Private main-process download record.
@@ -62,6 +64,9 @@ export function toDownloadItemView(record: DownloadRecord): DownloadItemView {
     id: record.id,
     fileName: record.fileName,
     filePath: record.filePath,
+    kind: downloadKind(record.container, record.fileName),
+    folderName: record.filePath === null ? record.folder ?? null : basename(dirname(record.filePath)),
+    location: record.filePath === null ? null : dirname(record.filePath),
     thumbnailUrl: record.thumbnailUrl,
     resolution: record.resolution,
     container: record.container,

@@ -1,5 +1,6 @@
 import type { BrowserApi } from './browser'
 import type { DownloadsApi } from './downloads'
+import type { SettingsApi } from './settings'
 import type { ExtractorApi } from './extractor'
 import type { ImagesApi } from './images'
 
@@ -39,6 +40,7 @@ export interface VeloApi {
   getPageBounds(): Promise<PageBounds>
   browser: BrowserApi
   downloads: DownloadsApi
+  settings: SettingsApi
   extractor: ExtractorApi
   images: ImagesApi
 }

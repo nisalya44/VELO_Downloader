@@ -25,7 +25,10 @@ export const IpcChannels = {
   extractorProbeUrl: 'extractor:probe-url',
   extractorAddFromProbe: 'extractor:add-from-probe',
   imagesScanTab: 'images:scan-tab',
-  imagesAdd: 'images:add'
+  imagesAdd: 'images:add',
+  settingsGetDownloadFolder: 'settings:get-download-folder',
+  settingsChooseDownloadFolder: 'settings:choose-download-folder',
+  settingsResetDownloadFolder: 'settings:reset-download-folder'
 } as const
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels]

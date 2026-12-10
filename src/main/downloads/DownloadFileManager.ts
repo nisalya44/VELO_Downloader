@@ -1,4 +1,4 @@
-import { constants as fsConstants, lstatSync } from 'node:fs'
+import { constants as fsConstants, lstatSync, realpathSync } from 'node:fs'
 import {
   copyFile,
   lstat,
@@ -28,6 +28,8 @@ export interface ExistingDownloadFilePaths {
 export interface DownloadFileManagerOptions {
   /** Maximum number of filename collision variants to inspect. */
   maxNameAttempts?: number
+  /** Download folders used earlier. Files already saved there stay usable. */
+  previousDirectories?: readonly string[]
 }
 
 /**
@@ -35,12 +37,14 @@ export interface DownloadFileManagerOptions {
  *
  * Managed files sit directly in the configured download directory, or one level down in a
  * group folder (a playlist, a set of pictures, a file with its captions).
+ * The folder can be changed; earlier folders stay known so their files can still be opened or resumed.
  * Existing persisted paths are validated before they are touched. Partial files
  * are never followed through symlinks, and finalization never overwrites an
  * existing destination.
  */
 export class DownloadFileManager {
-  private readonly configuredDirectory: string
+  private configuredDirectory: string
+  private readonly knownRoots = new Set<string>()
   private readonly maxNameAttempts: number
   private rootPromise: Promise<string> | null = null
 
@@ -51,10 +55,44 @@ export class DownloadFileManager {
 
     this.configuredDirectory = path.resolve(directory)
     this.maxNameAttempts = options.maxNameAttempts ?? 1000
+    for (const previous of options.previousDirectories ?? []) {
+      // Saved file paths are canonical, so the canonical form of an earlier folder is needed too.
+      this.knownRoots.add(path.resolve(previous))
+      try {
+        this.knownRoots.add(realpathSync(previous))
+      } catch {
+        // Gone or on a drive that is not connected.
+      }
+    }
 
     if (!Number.isInteger(this.maxNameAttempts) || this.maxNameAttempts < 1) {
       throw new RangeError('maxNameAttempts must be a positive integer.')
     }
+  }
+
+  /**
+   * Sends new downloads to another folder. It must be writable, and nothing changes when it is not.
+   * Returns the canonical path now in use.
+   */
+  async setDirectory(directory: string): Promise<string> {
+    if (typeof directory !== 'string' || !path.isAbsolute(directory)) {
+      throw new TypeError('Download directory must be an absolute path.')
+    }
+    await mkdir(directory, { recursive: true })
+    const root = await realpath(directory)
+    const probe = path.join(root, `.velo-write-test-${process.pid}-${Date.now()}`)
+    await (await open(probe, 'wx')).close()
+    await unlink(probe)
+
+    this.configuredDirectory = root
+    this.rootPromise = Promise.resolve(root)
+    this.knownRoots.add(root)
+    return root
+  }
+
+  /** The folder new downloads go to, whether or not it can be reached right now. */
+  get directory(): string {
+    return this.configuredDirectory
   }
 
   /**
@@ -80,7 +118,7 @@ export class DownloadFileManager {
 
   /** Validates a stored path and returns it resolved. Throws when VELO does not manage it. */
   async resolveManagedFile(filePath: string): Promise<string> {
-    return this.validateManagedPath(await this.getRoot(), filePath)
+    return this.validateManagedPath(await this.getRoots(), filePath).path
   }
 
   /**
@@ -91,16 +129,17 @@ export class DownloadFileManager {
   async prepare(
     fileName: string,
     existing: ExistingDownloadFilePaths = { filePath: null, partialPath: null },
-    folder?: string
+    folder?: string,
+    /** A path of the same job: a replacement name is then allocated in that download folder. */
+    near?: string
   ): Promise<DownloadFilePaths> {
-    const root = await this.getRoot()
 
     if ((existing.filePath === null) !== (existing.partialPath === null)) {
       throw new Error('Persisted download destination and partial paths must be set together.')
     }
 
     if (existing.filePath !== null && existing.partialPath !== null) {
-      const paths = this.validatePair(root, existing.filePath, existing.partialPath)
+      const paths = this.validatePair(await this.getRoots(), existing.filePath, existing.partialPath)
       // The group folder may have been deleted since this download was queued.
       await mkdir(path.dirname(paths.partialPath), { recursive: true })
       await this.assertRegularFileOrMissing(paths.partialPath)
@@ -108,7 +147,7 @@ export class DownloadFileManager {
       if (await this.pathExists(paths.filePath)) {
         // The saved name has been taken since: another download of the same video finished, or a copy was
         // put there. Never overwrite it. Carry on under the next free "Name (1)", "Name (2)"... instead.
-        return this.moveToFreeName(root, paths)
+        return this.moveToFreeName(paths)
       }
 
       try {
@@ -122,6 +161,7 @@ export class DownloadFileManager {
       return paths
     }
 
+    const root = near === undefined ? await this.getRoot() : this.validateManagedPath(await this.getRoots(), near).root
     let directory = root
     let safeName = sanitizeDownloadFileName(fileName)
     if (folder !== undefined) {
@@ -139,7 +179,7 @@ export class DownloadFileManager {
       const candidateName = attempt === 0
         ? safeName
         : numberedName(base, parsed.ext, attempt)
-      const filePath = this.validateManagedPath(root, path.join(directory, candidateName))
+      const filePath = this.validateManagedPath([root], path.join(directory, candidateName)).path
       const partialPath = `${filePath}.part`
 
       if (await this.pathExists(filePath)) continue
@@ -159,8 +199,7 @@ export class DownloadFileManager {
 
   /** Returns the size of a regular partial file, or null when it does not exist. */
   async getPartialSize(partialPath: string): Promise<number | null> {
-    const root = await this.getRoot()
-    const safePath = this.validateManagedPath(root, partialPath, '.part')
+    const safePath = this.validateManagedPath(await this.getRoots(), partialPath, '.part').path
 
     try {
       const info = await lstat(safePath)
@@ -176,8 +215,7 @@ export class DownloadFileManager {
 
   /** Truncate a partial file to zero bytes and flush the change to disk. */
   async truncatePartial(partialPath: string): Promise<void> {
-    const root = await this.getRoot()
-    const safePath = this.validateManagedPath(root, partialPath, '.part')
+    const safePath = this.validateManagedPath(await this.getRoots(), partialPath, '.part').path
     await this.assertRegularFileOrMissing(safePath)
 
     const handle = await open(safePath, 'r+')
@@ -196,9 +234,9 @@ export class DownloadFileManager {
    * Returns the final path, which may have a numeric suffix after a collision.
    */
   async finalize(partialPath: string, filePath: string): Promise<string> {
-    const root = await this.getRoot()
-    const safePartial = this.validateManagedPath(root, partialPath, '.part')
-    const safeFinal = this.validatePair(root, filePath, partialPath).filePath
+    const roots = await this.getRoots()
+    const safePartial = this.validateManagedPath(roots, partialPath, '.part').path
+    const safeFinal = this.validatePair(roots, filePath, partialPath).filePath
 
     const partialInfo = await lstat(safePartial)
     if (partialInfo.isSymbolicLink() || !partialInfo.isFile()) {
@@ -249,8 +287,7 @@ export class DownloadFileManager {
   async removePartial(partialPath: string | null): Promise<void> {
     if (partialPath === null) return
 
-    const root = await this.getRoot()
-    const safePath = this.validateManagedPath(root, partialPath, '.part')
+    const safePath = this.validateManagedPath(await this.getRoots(), partialPath, '.part').path
     try {
       const info = await lstat(safePath)
       if (info.isDirectory()) {
@@ -268,8 +305,7 @@ export class DownloadFileManager {
    * .part file and holds yt-dlp's intermediate streams so a paused job can resume.
    */
   async prepareWorkDirectory(partialPath: string): Promise<string> {
-    const root = await this.getRoot()
-    const safePartial = this.validateManagedPath(root, partialPath, '.part')
+    const { path: safePartial, root } = this.validateManagedPath(await this.getRoots(), partialPath, '.part')
     const directory = workDirectoryPath(root, safePartial)
 
     try {
@@ -288,8 +324,7 @@ export class DownloadFileManager {
   async removeWorkDirectory(partialPath: string | null): Promise<void> {
     if (partialPath === null) return
 
-    const root = await this.getRoot()
-    const safePartial = this.validateManagedPath(root, partialPath, '.part')
+    const { path: safePartial, root } = this.validateManagedPath(await this.getRoots(), partialPath, '.part')
     const directory = workDirectoryPath(root, safePartial)
 
     try {
@@ -320,38 +355,53 @@ export class DownloadFileManager {
         throw error
       })
     }
-    return this.rootPromise
+    const root = await this.rootPromise
+    // The folder sits where the person can delete it while VELO runs, so it is made again.
+    await mkdir(root, { recursive: true })
+    return root
   }
 
-  private validatePair(root: string, filePath: string, partialPath: string): DownloadFilePaths {
-    const safeFile = this.validateManagedPath(root, filePath)
-    const safePartial = this.validateManagedPath(root, partialPath, '.part')
+  /** The current folder first (when reachable: a removed drive must not block older files), then earlier ones. */
+  private async getRoots(): Promise<string[]> {
+    const current = await this.getRoot().catch(() => null)
+    if (current !== null) this.knownRoots.add(current)
+    // Deepest first, so a file is matched to its own folder when one download folder sits inside another.
+    return [...this.knownRoots].sort((a, b) => b.length - a.length)
+  }
+
+  private validatePair(roots: readonly string[], filePath: string, partialPath: string): DownloadFilePaths {
+    const safeFile = this.validateManagedPath(roots, filePath).path
+    const safePartial = this.validateManagedPath(roots, partialPath, '.part').path
     if (safePartial !== `${safeFile}.part`) {
       throw new Error('The partial download path must be the final path followed by .part.')
     }
     return { filePath: safeFile, partialPath: safePartial }
   }
 
-  private validateManagedPath(root: string, candidate: string, requiredSuffix?: string): string {
+  private validateManagedPath(
+    roots: readonly string[],
+    candidate: string,
+    requiredSuffix?: string
+  ): { path: string; root: string } {
     if (typeof candidate !== 'string' || candidate.trim() === '' || !path.isAbsolute(candidate)) {
       throw new Error('Persisted download paths must be absolute paths.')
     }
 
     const resolved = path.resolve(candidate)
-    const relative = path.relative(root, resolved)
-    if (
-      relative === '' ||
-      relative === '..' ||
-      relative.startsWith(`..${path.sep}`) ||
-      path.isAbsolute(relative) ||
-      (path.dirname(resolved) !== root && path.dirname(path.dirname(resolved)) !== root)
-    ) {
+    const parent = path.dirname(resolved)
+    const root = roots.find((entry) => {
+      const relative = path.relative(entry, resolved)
+      if (relative === '' || relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+        return false
+      }
+      return path.relative(entry, parent) === '' || path.relative(entry, path.dirname(parent)) === ''
+    })
+    if (root === undefined) {
       throw new Error('Download path is outside the configured download directory.')
     }
 
-    const parent = path.dirname(resolved)
     // A group folder swapped for a link would lead writes outside the download directory.
-    if (parent !== root && lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink()) {
+    if (path.relative(root, parent) !== '' && lstatSync(parent, { throwIfNoEntry: false })?.isSymbolicLink()) {
       throw new Error('Download path is outside the configured download directory.')
     }
 
@@ -359,7 +409,7 @@ export class DownloadFileManager {
       throw new Error(`Managed partial paths must end with ${requiredSuffix}.`)
     }
 
-    return resolved
+    return { path: resolved, root }
   }
 
   /**
@@ -367,7 +417,8 @@ export class DownloadFileManager {
    * already holds data (and the extraction scratch folder beside it) moves along, so a resumable
    * download keeps its progress. Nothing is ever replaced.
    */
-  private async moveToFreeName(root: string, current: DownloadFilePaths): Promise<DownloadFilePaths> {
+  private async moveToFreeName(current: DownloadFilePaths): Promise<DownloadFilePaths> {
+    const { root } = this.validateManagedPath(await this.getRoots(), current.filePath)
     const parsed = path.parse(current.filePath)
     const base = numberedBase(parsed.name)
 

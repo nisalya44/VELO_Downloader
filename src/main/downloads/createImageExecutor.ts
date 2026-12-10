@@ -133,7 +133,7 @@ async function downloadImage(
     const planned = parse(paths.filePath)
     if (planned.ext.slice(1).toLowerCase() !== extension) {
       await fileManager.removePartial(paths.partialPath).catch(() => undefined)
-      paths = await fileManager.prepare(sanitizeDownloadFileName(`${parse(record.fileName).name}.${extension}`), undefined, record.folder)
+      paths = await fileManager.prepare(sanitizeDownloadFileName(`${parse(record.fileName).name}.${extension}`), undefined, record.folder, paths.filePath)
     }
     await context.reportProgress({
       receivedBytes: output.length,

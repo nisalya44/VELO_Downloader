@@ -214,7 +214,7 @@ async function executeExtraction(
   if (producedExtension !== plan.extension && producedExtension !== extname(paths.filePath).slice(1).toLowerCase()) {
     const renamed = `${parse(paths.filePath).name}.${producedExtension}`
     await fileManager.removePartial(paths.partialPath)
-    const corrected = await fileManager.prepare(renamed, undefined, record.folder)
+    const corrected = await fileManager.prepare(renamed, undefined, record.folder, paths.filePath)
     await context.reportProgress({
       receivedBytes: produced.size,
       totalBytes: produced.size,
