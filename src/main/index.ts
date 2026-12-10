@@ -13,7 +13,8 @@ import { SafeStorageDownloadSecretVault } from './downloads/SafeStorageDownloadS
 import { createDownloadRepository } from './downloads/createDownloadRepository'
 import { recoverInterruptedDownloads } from './downloads/DownloadRecovery'
 import { DownloadManager } from './downloads/DownloadManager.ts'
-import { DownloadFileManager } from './downloads/DownloadFileManager.ts'
+import { DownloadLocation } from './downloads/DownloadLocation.ts'
+import { registerSettingsIpcHandlers } from './ipc/registerSettingsHandlers.ts'
 import { createHttpDownloadExecutor } from './downloads/HttpDownloadExecutor.ts'
 import { createFallbackFetch } from './downloads/fallbackFetch.ts'
 import { createFfmpegDownloadExecutor } from './downloads/FfmpegDownloadExecutor.ts'
@@ -97,7 +98,18 @@ async function bootstrap(): Promise<void> {
     )
   }
 
-  const downloadFileManager = new DownloadFileManager(join(downloadDirectory, 'files'))
+  const downloadLocation = new DownloadLocation({
+    file: join(app.getPath('userData'), 'download-location.json'),
+    defaultDirectory: app.getPath('downloads'),
+    legacyDirectories: [join(downloadDirectory, 'files')],
+    isBusy: () =>
+      downloadManager?.list().some((item) => ['queued', 'downloading', 'merging'].includes(item.status)) ?? false
+  })
+  const downloadFileManager = downloadLocation.fileManager
+  // Make VELO_Downloads straight away. If its drive is missing, each download reports that itself.
+  await downloadFileManager.getDirectory().catch((error: unknown) => {
+    console.warn('[VELO] The download folder is not available:', error)
+  })
 
   // Extraction engine (yt-dlp + FFmpeg). Binaries live in resources/bin (see scripts/fetch-binaries.mjs).
   const binDir = app.isPackaged
@@ -202,6 +214,7 @@ async function bootstrap(): Promise<void> {
   registerDownloadIpcHandlers(appWindow, manager, mediaDetection, downloadFileManager)
   registerExtractorIpcHandlers(appWindow, tabManager, extractorService, manager, downloadFileManager)
   registerImageIpcHandlers(appWindow, tabManager, imageService, manager, downloadFileManager)
+  registerSettingsIpcHandlers(appWindow, downloadLocation)
   appWindow.open()
 }
 

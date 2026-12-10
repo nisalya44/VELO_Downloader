@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import type {
   DownloadAction,
   DownloadItemView,
+  DownloadKind,
   DownloadStageId,
   DownloadStageView,
   DownloadStatus
@@ -31,6 +32,13 @@ const STATUS_META: Record<DownloadStatus, { label: string; tone: StatusTone }> =
   completed: { label: 'Completed', tone: 'success' },
   failed: { label: 'Failed', tone: 'danger' },
   cancelled: { label: 'Cancelled', tone: 'neutral' }
+}
+
+const KIND_LABELS: Record<DownloadKind, string> = {
+  video: 'Video',
+  audio: 'Audio',
+  image: 'Image',
+  captions: 'Captions'
 }
 
 const ACTION_META: Record<DownloadAction, { label: string; icon: ReactNode }> = {
@@ -198,6 +206,7 @@ export function DownloadRow({ item, onAction }: DownloadRowProps) {
           <p className="min-w-0 truncate text-sm font-medium text-velo-text" title={item.fileName}>
             {item.fileName}
           </p>
+          <Badge tone="accent">{KIND_LABELS[item.kind]}</Badge>
           {showStatusBadge ? <Badge tone={status.tone}>{status.label}</Badge> : null}
         </div>
 
@@ -262,6 +271,15 @@ export function DownloadRow({ item, onAction }: DownloadRowProps) {
             <span className="min-w-0 break-words select-text">{item.errorMessage}</span>
           </p>
         ) : null}
+
+        <dl className="mt-2.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 border-t border-velo-border pt-2 text-xs">
+          <dt className="text-velo-muted">File</dt>
+          <dd className="break-all text-velo-text select-text">{item.fileName}</dd>
+          <dt className="text-velo-muted">Folder</dt>
+          <dd className="break-all text-velo-text select-text">{item.folderName ?? 'Set when the download starts'}</dd>
+          <dt className="text-velo-muted">Location</dt>
+          <dd className="break-all text-velo-text select-text">{item.location ?? 'Set when the download starts'}</dd>
+        </dl>
       </div>
 
       <div className="flex shrink-0 items-center gap-1">

@@ -68,11 +68,29 @@ export function parseStages(value: unknown): DownloadStageView[] {
   return stages
 }
 
+export type DownloadKind = 'video' | 'audio' | 'image' | 'captions'
+
+const AUDIO_TYPES = new Set(['mp3', 'm4a', 'aac', 'wav', 'oga', 'ogg', 'opus', 'flac'])
+const IMAGE_TYPES = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'ico', 'avif', 'svg'])
+
+/** What a file is, judged by its type. Anything that is not audio, a picture or captions is a video. */
+export function downloadKind(container: string | null, fileName: string): DownloadKind {
+  const type = (container ?? fileName.slice(fileName.lastIndexOf('.') + 1)).toLowerCase()
+  if (type === 'srt' || type === 'vtt') return 'captions'
+  if (AUDIO_TYPES.has(type)) return 'audio'
+  return IMAGE_TYPES.has(type) ? 'image' : 'video'
+}
+
 export interface DownloadItemView {
   id: string
   fileName: string
   /** Absolute path of the file on disk; null until known. */
   filePath: string | null
+  kind: DownloadKind
+  /** Name of the folder the file is in; null until known. */
+  folderName: string | null
+  /** Full path of that folder; null until the download has started. */
+  location: string | null
   thumbnailUrl: string | null
   /** For example "1080p". Null when unknown - never invented. */
   resolution: string | null
