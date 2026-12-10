@@ -20,6 +20,10 @@ export interface TabState {
   canGoForward: boolean
   /** The page's renderer process crashed; reload to recover. */
   crashed: boolean
+  /** Pinned tabs sit first and are skipped by "close other tabs" and "close tabs to the right". */
+  pinned: boolean
+  /** Sound is off for this tab's website. */
+  muted: boolean
 }
 
 export interface BrowserState {
@@ -45,6 +49,8 @@ export interface BrowserApi {
   newTab(input?: string): void
   closeTab(tabId: string): void
   activateTab(tabId: string): void
+  /** Shows the right-click menu of one tab. */
+  showTabMenu(tabId: string): void
   /** Navigates the active tab. The main process decides whether the text is an address, a search or blocked. */
   navigate(input: string): void
   goBack(): void

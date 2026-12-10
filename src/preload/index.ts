@@ -14,6 +14,7 @@ const browser: BrowserApi = {
   newTab: (input) => ipcRenderer.send(IpcChannels.browserNewTab, input),
   closeTab: (tabId) => ipcRenderer.send(IpcChannels.browserCloseTab, tabId),
   activateTab: (tabId) => ipcRenderer.send(IpcChannels.browserActivateTab, tabId),
+  showTabMenu: (tabId) => ipcRenderer.send(IpcChannels.browserTabMenu, tabId),
   navigate: (input) => ipcRenderer.send(IpcChannels.browserNavigate, input),
   goBack: () => ipcRenderer.send(IpcChannels.browserGoBack),
   goForward: () => ipcRenderer.send(IpcChannels.browserGoForward),

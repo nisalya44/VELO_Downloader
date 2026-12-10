@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { MAX_TABS } from '@shared/browser'
 import { useTabsStore } from '../stores/tabsStore'
 import { useUiStore } from '../stores/uiStore'
-import { AlertIcon, CloseIcon, GlobeIcon, PlusIcon } from './ui/Icons'
+import { AlertIcon, CloseIcon, GlobeIcon, MutedIcon, PlusIcon } from './ui/Icons'
 import { IconButton } from './ui/primitives'
 import {
   describeTab,
@@ -146,6 +146,10 @@ export function TabStrip() {
                 window.velo.browser.closeTab(tab.id)
               }}
               onClick={() => select(tab.id)}
+              onContextMenu={(event) => {
+                event.preventDefault()
+                window.velo.browser.showTabMenu(tab.id)
+              }}
               onKeyDown={(event) => {
                 // Ignore keys bubbling from the nested close button. Its native Enter/Space
                 // activation must remain independent from tab activation.
@@ -179,7 +183,9 @@ export function TabStrip() {
                   select(tab.id)
                 }
               }}
-              className={`app-no-drag group flex h-8 w-44 min-w-[72px] shrink cursor-default items-center gap-2 rounded-lg border px-2.5 text-[12px] transition-colors ${
+              className={`app-no-drag group flex h-8 cursor-default items-center gap-2 rounded-lg border px-2.5 text-[12px] transition-colors ${
+                tab.pinned ? 'shrink-0 justify-center' : 'w-44 min-w-[72px] shrink'
+              } ${
                 active
                   ? 'border-velo-border bg-velo-card text-velo-text'
                   : 'border-transparent text-velo-muted hover:bg-velo-surface hover:text-velo-text'
@@ -208,8 +214,9 @@ export function TabStrip() {
                   url={tab.faviconUrl}
                 />
               )}
-              <span className="min-w-0 flex-1 truncate">{tab.title}</span>
-              <button
+              {tab.pinned ? null : <span className="min-w-0 flex-1 truncate">{tab.title}</span>}
+              {tab.muted ? <MutedIcon size={12} className="shrink-0 text-velo-muted" /> : null}
+              {tab.pinned ? null : <button
                 type="button"
                 title="Close tab"
                 aria-label={`Close ${tab.title}`}
@@ -223,7 +230,7 @@ export function TabStrip() {
                 }`}
               >
                 <CloseIcon size={12} />
-              </button>
+              </button>}
             </div>
           )
         })}
