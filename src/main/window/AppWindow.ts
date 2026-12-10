@@ -10,6 +10,7 @@ import { join } from 'node:path'
 import type { AccountState } from '@shared/account'
 import type { BrowserEvent } from '@shared/browser'
 import type { DownloadItemView } from '@shared/downloads'
+import type { ScheduleState } from '@shared/schedule'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { SecurityReport } from '@shared/types'
 import { AppMenuOverlay } from './AppMenuOverlay'
@@ -207,6 +208,11 @@ export class AppWindow {
     if (!this.disposed && !contents.isDestroyed()) {
       contents.send(IpcChannels.downloadsChanged, items.map((item) => ({ ...item })))
     }
+  }
+
+  sendScheduleState(state: ScheduleState): void {
+    const contents = this.uiView.webContents
+    if (!this.disposed && !contents.isDestroyed()) contents.send(IpcChannels.scheduleChanged, state)
   }
 
   focusUi(): void {

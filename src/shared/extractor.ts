@@ -86,6 +86,8 @@ export interface ExtractorAddRequest {
    * Turn it off to keep the file exactly as downloaded (the picture on the download card still shows).
    */
   embedThumbnail?: boolean
+  /** Hold the download and start it at this time (epoch ms, local clock). Leave out to start right away. */
+  startAt?: number
 }
 
 /** Restricted extraction surface exposed to the trusted VELO renderer. */

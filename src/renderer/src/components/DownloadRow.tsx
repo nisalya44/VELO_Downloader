@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type {
   DownloadAction,
   DownloadItemView,
@@ -8,9 +8,12 @@ import type {
   DownloadStatus
 } from '@shared/downloads'
 import { formatBytes, formatEta, formatSpeed, progressPercent } from '../lib/format'
+import { describeWhen } from '../lib/scheduleFormat'
+import { StartTimeEditor } from './StartTimeEditor'
 import {
   AlertIcon,
   CheckIcon,
+  ClockIcon,
   CloseIcon,
   ExternalIcon,
   FilmIcon,
@@ -158,14 +161,48 @@ function sizeText(item: DownloadItemView): string | null {
 interface DownloadRowProps {
   item: DownloadItemView
   onAction: (action: DownloadAction, id: string) => void
+  /** When this download is set to start by itself (epoch ms). */
+  startAt?: number | null
+  /** The daily schedule paused this download; it continues when the window opens. */
+  pausedBySchedule?: boolean
+  /** The daily schedule window is closed, so a queued download is waiting for it to open. */
+  waitingForWindow?: boolean
+  /** Give this download a start time, or remove it (null). Omit to hide the schedule button. */
+  onSchedule?: (id: string, startAt: number | null) => Promise<void>
+}
+
+/** Downloads that can be given a start time: waiting, running or paused ones (not one being finished). */
+function canSchedule(item: DownloadItemView): boolean {
+  return item.status === 'queued' || item.status === 'downloading' || item.status === 'paused'
+}
+
+/** The status badge, which also says when a held download will start. */
+function statusBadge(
+  item: DownloadItemView,
+  extra: { startAt: number | null; pausedBySchedule: boolean; waitingForWindow: boolean }
+): { label: string; tone: StatusTone } {
+  if (item.status === 'paused' && extra.startAt !== null) {
+    return { label: `Starts ${describeWhen(extra.startAt, Date.now())}`, tone: 'accent' }
+  }
+  if (item.status === 'paused' && extra.pausedBySchedule) return { label: 'Paused by schedule', tone: 'warning' }
+  if (item.status === 'queued' && extra.waitingForWindow) return { label: 'Waiting for schedule', tone: 'warning' }
+  return STATUS_META[item.status]
 }
 
 /**
  * One download. It shows only real values from the store and leaves out anything unknown.
  * The thumbnail is drawn only when it is an embedded image (the page's CSP blocks remote images).
  */
-export function DownloadRow({ item, onAction }: DownloadRowProps) {
-  const status = STATUS_META[item.status]
+export function DownloadRow({
+  item,
+  onAction,
+  startAt = null,
+  pausedBySchedule = false,
+  waitingForWindow = false,
+  onSchedule
+}: DownloadRowProps) {
+  const [editing, setEditing] = useState(false)
+  const status = statusBadge(item, { startAt, pausedBySchedule, waitingForWindow })
   const percent = progressPercent(item.receivedBytes, item.totalBytes)
   const inProgress = item.status === 'downloading' || item.status === 'paused' || item.status === 'merging'
   const thumbnail =
@@ -177,7 +214,9 @@ export function DownloadRow({ item, onAction }: DownloadRowProps) {
   const running = item.status === 'downloading' || item.status === 'merging'
   const videoStage = stages.find((stage) => stage.id === 'video')
   // The progress bar belongs to the video step only; later steps have no byte progress.
-  const showBar = inProgress && (!hasStages || item.status === 'paused' || (running && videoStage?.state === 'active'))
+  const waitingForStart = item.status === 'paused' && startAt !== null && item.receivedBytes === 0
+  const showBar =
+    inProgress && !waitingForStart && (!hasStages || item.status === 'paused' || (running && videoStage?.state === 'active'))
   const showMetrics = item.status === 'downloading' && (!hasStages || videoStage?.state === 'active')
   // While steps are running their chips say what is happening, so the single status badge steps aside.
   const showStatusBadge = !hasStages || !(running || item.status === 'completed')
@@ -192,103 +231,133 @@ export function DownloadRow({ item, onAction }: DownloadRowProps) {
   }
 
   return (
-    <div className="flex items-center gap-4 rounded-xl border border-velo-border bg-velo-card p-4">
-      <div className="flex h-14 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-velo-border bg-velo-surface text-velo-muted">
-        {thumbnail !== null ? (
-          <img src={thumbnail} alt="" className="h-full w-full object-cover" />
-        ) : (
-          <FilmIcon size={22} />
-        )}
-      </div>
-
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2.5">
-          <p className="min-w-0 truncate text-sm font-medium text-velo-text" title={item.fileName}>
-            {item.fileName}
-          </p>
-          <Badge tone="accent">{KIND_LABELS[item.kind]}</Badge>
-          {showStatusBadge ? <Badge tone={status.tone}>{status.label}</Badge> : null}
+    <div className="rounded-xl border border-velo-border bg-velo-card p-4">
+      <div className="flex items-center gap-4">
+        <div className="flex h-14 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-velo-border bg-velo-surface text-velo-muted">
+          {thumbnail !== null ? (
+            <img src={thumbnail} alt="" className="h-full w-full object-cover" />
+          ) : (
+            <FilmIcon size={22} />
+          )}
         </div>
 
-        {details.length > 0 ? <p className="mt-1 truncate text-xs text-velo-muted">{details.join(' · ')}</p> : null}
-
-        {hasStages && (running || item.status === 'completed') ? (
-          <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Download steps">
-            {stages.map((stage) => (
-              <StageChip key={stage.id} stage={stage} status={item.status} />
-            ))}
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-2.5">
+            <p className="min-w-0 truncate text-sm font-medium text-velo-text" title={item.fileName}>
+              {item.fileName}
+            </p>
+            <Badge tone="accent">{KIND_LABELS[item.kind]}</Badge>
+            {showStatusBadge ? <Badge tone={status.tone}>{status.label}</Badge> : null}
           </div>
-        ) : null}
 
-        {showBar ? (
-          <div className="mt-2.5">
-            {percent !== null ? (
-              <div className="flex items-center gap-3">
-                <div
-                  role="progressbar"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.round(percent)}
-                  className="h-1.5 flex-1 overflow-hidden rounded-full bg-velo-surface"
-                >
+          {details.length > 0 ? <p className="mt-1 truncate text-xs text-velo-muted">{details.join(' · ')}</p> : null}
+
+          {hasStages && (running || item.status === 'completed') ? (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5" aria-label="Download steps">
+              {stages.map((stage) => (
+                <StageChip key={stage.id} stage={stage} status={item.status} />
+              ))}
+            </div>
+          ) : null}
+
+          {showBar ? (
+            <div className="mt-2.5">
+              {percent !== null ? (
+                <div className="flex items-center gap-3">
                   <div
-                    className={`h-full rounded-full transition-[width] duration-300 ${hasStages ? STAGE_STYLES.video.bar : 'bg-velo-accent'}`}
-                    style={{ width: `${percent}%` }}
-                  />
+                    role="progressbar"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(percent)}
+                    className="h-1.5 flex-1 overflow-hidden rounded-full bg-velo-surface"
+                  >
+                    <div
+                      className={`h-full rounded-full transition-[width] duration-300 ${hasStages ? STAGE_STYLES.video.bar : 'bg-velo-accent'}`}
+                      style={{ width: `${percent}%` }}
+                    />
+                  </div>
+                  <span className="w-10 text-right text-xs text-velo-muted tabular-nums">{Math.round(percent)}%</span>
                 </div>
-                <span className="w-10 text-right text-xs text-velo-muted tabular-nums">{Math.round(percent)}%</span>
-              </div>
-            ) : (
-              <p className="text-xs text-velo-muted">Progress unavailable: total size unknown</p>
-            )}
-            {showMetrics ? (
-              <p className="mt-1.5 text-xs text-velo-muted">
-                {formatSpeed(item.speedBytesPerSec)} · ETA {formatEta(item.etaSeconds)}
-              </p>
-            ) : null}
-          </div>
-        ) : null}
+              ) : (
+                <p className="text-xs text-velo-muted">Progress unavailable: total size unknown</p>
+              )}
+              {showMetrics ? (
+                <p className="mt-1.5 text-xs text-velo-muted">
+                  {formatSpeed(item.speedBytesPerSec)} · ETA {formatEta(item.etaSeconds)}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
-        {item.status === 'completed' && stageNotes.length > 0
-          ? stageNotes.map((stage) => (
-              <p key={stage.id} className="mt-2 flex items-start gap-1.5 text-xs text-velo-caution">
-                <AlertIcon size={14} className="mt-px shrink-0" />
-                <span className="min-w-0 break-words select-text">{stage.message}</span>
-              </p>
-            ))
-          : null}
+          {item.status === 'completed' && stageNotes.length > 0
+            ? stageNotes.map((stage) => (
+                <p key={stage.id} className="mt-2 flex items-start gap-1.5 text-xs text-velo-caution">
+                  <AlertIcon size={14} className="mt-px shrink-0" />
+                  <span className="min-w-0 break-words select-text">{stage.message}</span>
+                </p>
+              ))
+            : null}
 
-        {item.status === 'completed' && item.errorMessage !== null && stageNotes.length === 0 ? (
-          <p className="mt-2 flex items-start gap-1.5 text-xs text-velo-warning">
-            <AlertIcon size={14} className="mt-px shrink-0" />
-            <span className="min-w-0 break-words select-text">{item.errorMessage}</span>
-          </p>
-        ) : null}
+          {item.status === 'completed' && item.errorMessage !== null && stageNotes.length === 0 ? (
+            <p className="mt-2 flex items-start gap-1.5 text-xs text-velo-warning">
+              <AlertIcon size={14} className="mt-px shrink-0" />
+              <span className="min-w-0 break-words select-text">{item.errorMessage}</span>
+            </p>
+          ) : null}
 
-        {item.status === 'failed' && item.errorMessage !== null ? (
-          <p className="mt-2 flex items-start gap-1.5 text-xs text-velo-danger">
-            <AlertIcon size={14} className="mt-px shrink-0" />
-            <span className="min-w-0 break-words select-text">{item.errorMessage}</span>
-          </p>
-        ) : null}
+          {item.status === 'failed' && item.errorMessage !== null ? (
+            <p className="mt-2 flex items-start gap-1.5 text-xs text-velo-danger">
+              <AlertIcon size={14} className="mt-px shrink-0" />
+              <span className="min-w-0 break-words select-text">{item.errorMessage}</span>
+            </p>
+          ) : null}
 
-        <dl className="mt-2.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 border-t border-velo-border pt-2 text-xs">
-          <dt className="text-velo-muted">File</dt>
-          <dd className="break-all text-velo-text select-text">{item.fileName}</dd>
-          <dt className="text-velo-muted">Folder</dt>
-          <dd className="break-all text-velo-text select-text">{item.folderName ?? 'Set when the download starts'}</dd>
-          <dt className="text-velo-muted">Location</dt>
-          <dd className="break-all text-velo-text select-text">{item.location ?? 'Set when the download starts'}</dd>
-        </dl>
+          <dl className="mt-2.5 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-0.5 border-t border-velo-border pt-2 text-xs">
+            <dt className="text-velo-muted">File</dt>
+            <dd className="break-all text-velo-text select-text">{item.fileName}</dd>
+            <dt className="text-velo-muted">Folder</dt>
+            <dd className="break-all text-velo-text select-text">{item.folderName ?? 'Set when the download starts'}</dd>
+            <dt className="text-velo-muted">Location</dt>
+            <dd className="break-all text-velo-text select-text">{item.location ?? 'Set when the download starts'}</dd>
+          </dl>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-1">
+          {onSchedule !== undefined && canSchedule(item) ? (
+            <IconButton
+              label={startAt !== null ? 'Change start time' : 'Start at a set time'}
+              active={editing || startAt !== null}
+              onClick={() => setEditing((open) => !open)}
+            >
+              <ClockIcon size={16} />
+            </IconButton>
+          ) : null}
+          {availableActions(item).map((action) => (
+            <IconButton
+              key={action}
+              label={action === 'resume' && startAt !== null ? 'Start now' : ACTION_META[action].label}
+              onClick={() => onAction(action, item.id)}
+            >
+              {ACTION_META[action].icon}
+            </IconButton>
+          ))}
+        </div>
       </div>
 
-      <div className="flex shrink-0 items-center gap-1">
-        {availableActions(item).map((action) => (
-          <IconButton key={action} label={ACTION_META[action].label} onClick={() => onAction(action, item.id)}>
-            {ACTION_META[action].icon}
-          </IconButton>
-        ))}
-      </div>
+      {editing && onSchedule !== undefined && canSchedule(item) ? (
+        <StartTimeEditor
+          current={startAt}
+          onSave={async (time) => {
+            await onSchedule(item.id, time)
+            setEditing(false)
+          }}
+          onRemove={async () => {
+            await onSchedule(item.id, null)
+            setEditing(false)
+          }}
+          onClose={() => setEditing(false)}
+        />
+      ) : null}
     </div>
   )
 }

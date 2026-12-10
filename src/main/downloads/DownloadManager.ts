@@ -90,6 +90,14 @@ export interface DownloadManagerOptions {
   now?: () => number
 }
 
+export interface DownloadAddOptions {
+  /**
+   * Store the download as "paused" instead of starting it. Used for a download that should wait for
+   * its own start time: it never begins, not even for a moment.
+   */
+  startPaused?: boolean
+}
+
 export type DownloadManagerListener = (items: DownloadItemView[]) => void
 export type DownloadStopReason = 'pause' | 'cancel' | 'shutdown'
 
@@ -142,6 +150,8 @@ export class DownloadManager {
   private pumping = false
   private readonly repository: DownloadRepository
   private readonly executor: DownloadExecutor
+  /** While this says no, queued downloads wait. Set by the download schedule. */
+  private canStart: () => boolean = () => true
 
   constructor(
     repository: DownloadRepository,
@@ -202,8 +212,21 @@ export class DownloadManager {
     }
   }
 
+  /**
+   * Decide whether queued downloads may begin. Downloads that are already running are not touched;
+   * the caller pauses those itself. Call kick() when the answer changes from no to yes.
+   */
+  setStartGate(canStart: () => boolean): void {
+    this.canStart = canStart
+  }
+
+  /** Start whatever is waiting and allowed to start. Safe to call at any time. */
+  kick(): void {
+    this.pump()
+  }
+
   /** Add a new queued record. Source URLs remain main-process-only. */
-  async add(record: DownloadRecord): Promise<DownloadItemView> {
+  async add(record: DownloadRecord, options: DownloadAddOptions = {}): Promise<DownloadItemView> {
     this.assertReadyForMutation()
     this.assertRecord(record)
     if (record.status !== 'queued') {
@@ -213,18 +236,19 @@ export class DownloadManager {
       throw new DownloadManagerError(`Download "${record.id}" already exists.`, 'DUPLICATE_ID')
     }
 
+    const held = options.startPaused === true
     const queued: DownloadRecord = {
       ...record,
-      status: 'queued',
+      status: held ? 'paused' : 'queued',
       errorMessage: null,
       completedAt: null,
       updatedAt: this.now()
     }
     await this.persist(queued)
     this.records.set(queued.id, queued)
-    this.queue.enqueue(queued.id)
+    if (!held) this.queue.enqueue(queued.id)
     this.emit()
-    this.pump()
+    if (!held) this.pump()
     return this.toView(this.requireRecord(queued.id))
   }
 
@@ -378,6 +402,7 @@ export class DownloadManager {
     this.pumping = true
     try {
       while (!this.shuttingDown) {
+        if (!this.canStart()) break
         const id = this.queue.claimNext()
         if (id === null) break
         const record = this.records.get(id)

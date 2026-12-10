@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ExtractorProbeView } from '@shared/extractor'
+import { validateStartAt } from '@shared/schedule'
 import { formatMediaDuration } from '../lib/mediaPresentation'
+import { describeWhen } from '../lib/scheduleFormat'
 import { useUiStore } from '../stores/uiStore'
 import { PlaylistPicker } from './PlaylistPicker'
+import { StartLaterField } from './StartLaterField'
 import { CheckIcon, DownloadIcon } from './ui/Icons'
 import { fieldClass } from './ui/primitives'
 
@@ -39,6 +42,8 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
   const [added, setAdded] = useState<ReadonlySet<string>>(new Set())
   /** Put the site's thumbnail inside each audio file. Off keeps the file exactly as downloaded. */
   const [mergeThumbnail, setMergeThumbnail] = useState(true)
+  /** When set, downloads are held and start at this time (epoch ms). Null starts them right away. */
+  const [startAt, setStartAt] = useState<number | null>(null)
   const [adding, setAdding] = useState<string | null>(null)
   const [scanning, setScanning] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -92,6 +97,13 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
     onCountChange(results.length)
   }, [results.length, onCountChange])
 
+  /** A start time that has already passed is refused here, before anything is queued. */
+  const startProblem = (): string | null => (startAt === null ? null : validateStartAt(startAt, Date.now()))
+
+  /** What the notice says: queued now, or scheduled for later. */
+  const queuedNotice = (what: string): string =>
+    startAt === null ? `Added ${what} to the download queue.` : `Scheduled ${what} to start ${describeWhen(startAt, Date.now())}.`
+
   const addPicture = async (view: ExtractorProbeView): Promise<void> => {
     const optionId = pictures[view.probeId] ?? view.thumbnails[0]?.id
     if (optionId === undefined || adding !== null) return
@@ -100,18 +112,22 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
       setError('Tick at least one track first.')
       return
     }
+    const problem = startProblem()
+    if (problem !== null) {
+      setError(problem)
+      return
+    }
     setAdding(view.probeId)
     setError(null)
     try {
       const items = await window.velo.extractor.addFromProbe({
         probeId: view.probeId,
         optionId,
+        ...(startAt !== null ? { startAt } : {}),
         ...(view.kind === 'playlist' ? { entryIds: tracks } : {})
       })
       showNotice(
-        items.length === 1
-          ? `Added ${items[0]?.fileName ?? 'the thumbnail'} to the download queue.`
-          : `Added ${items.length} thumbnails to the download queue.`
+        queuedNotice(items.length === 1 ? (items[0]?.fileName ?? 'the thumbnail') : `${items.length} thumbnails`)
       )
     } catch (caught) {
       setError(errorText(caught, 'This thumbnail could not be queued.'))
@@ -128,6 +144,11 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
       setError('Tick at least one track first.')
       return
     }
+    const problem = startProblem()
+    if (problem !== null) {
+      setError(problem)
+      return
+    }
     setAdding(view.probeId)
     setError(null)
     try {
@@ -136,14 +157,11 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
         optionId,
         captionIds: captionPicks[view.probeId] ?? [],
         embedThumbnail: mergeThumbnail,
+        ...(startAt !== null ? { startAt } : {}),
         ...(view.kind === 'playlist' ? { entryIds: tracks } : {})
       })
       setAdded((current) => new Set(current).add(view.probeId))
-      showNotice(
-        items.length === 1
-          ? `Added ${items[0]?.fileName ?? 'the audio'} to the download queue.`
-          : `Added ${items.length} audio files to the download queue.`
-      )
+      showNotice(queuedNotice(items.length === 1 ? (items[0]?.fileName ?? 'the audio') : `${items.length} audio files`))
     } catch (caught) {
       setError(errorText(caught, 'This audio could not be queued.'))
     } finally {
@@ -224,6 +242,7 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
                 />
                 <span>Merge thumbnail into the file</span>
               </label>
+              <StartLaterField value={startAt} onChange={setStartAt} disabled={done || adding !== null} />
               <button
                 type="button"
                 disabled={done || adding !== null || (view.kind === 'playlist' && tracks.length === 0)}

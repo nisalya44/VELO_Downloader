@@ -44,7 +44,11 @@ export const IpcChannels = {
   appMenuClose: 'app-menu:close',
   appMenuRun: 'app-menu:run',
   appMenuState: 'app-menu:state',
-  appMenuOpen: 'app-menu:open'
+  appMenuOpen: 'app-menu:open',
+  scheduleGet: 'schedule:get',
+  scheduleSetWindow: 'schedule:set-window',
+  scheduleSetStart: 'schedule:set-start',
+  scheduleChanged: 'schedule:changed'
 } as const
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels]

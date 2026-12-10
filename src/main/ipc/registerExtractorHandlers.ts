@@ -9,6 +9,7 @@ import {
 } from '@shared/schemas'
 import type { TabLookup, WindowHub } from '../window/WindowHub'
 import type { DownloadManager } from '../downloads/DownloadManager.ts'
+import type { DownloadScheduler } from '../downloads/DownloadScheduler.ts'
 import type { DownloadFileManager } from '../downloads/DownloadFileManager.ts'
 import type { HistoryStore } from '../history/HistoryStore.ts'
 import { historyUrl } from '../history/historyEvents.ts'
@@ -43,7 +44,8 @@ export function registerExtractorIpcHandlers(
   service: ExtractorService,
   manager: DownloadManager,
   fileManager: DownloadFileManager,
-  history: HistoryStore
+  history: HistoryStore,
+  scheduler: DownloadScheduler
 ): void {
   ipcMain.handle(IpcChannels.extractorGetStatus, async (event): Promise<ExtractorStatus> => {
     if (!isTrustedSender(appWindow, event)) throw new Error('Untrusted IPC sender')
@@ -125,6 +127,10 @@ export function registerExtractorIpcHandlers(
     const parsed = extractorAddRequestSchema.safeParse(payload)
     if (!parsed.success) throw new Error('Invalid download request.')
 
+    // A download chosen to start later is checked first, so nothing is queued for an unusable time.
+    const startAt = parsed.data.startAt
+    if (startAt !== undefined) scheduler.assertValidStart(startAt)
+
     const created = service.createRecords(
       parsed.data.probeId,
       parsed.data.optionId,
@@ -135,7 +141,16 @@ export function registerExtractorIpcHandlers(
     // Playlist tracks (a YouTube Mix above all) are only listed, so their list pictures are fetched here.
     const records = await groupIntoFolder(await service.fillPreviews(created), fileManager)
     const added: DownloadItemView[] = []
-    for (const record of records) added.push(await manager.add(record))
+    for (const record of records) {
+      if (startAt === undefined) {
+        added.push(await manager.add(record))
+        continue
+      }
+      // Held from the very first moment, so it never starts early; the scheduler continues it at startAt.
+      const item = await manager.add(record, { startPaused: true })
+      await scheduler.adopt(item.id, startAt)
+      added.push(item)
+    }
     return added
   })
 }

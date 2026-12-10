@@ -9,9 +9,12 @@ import {
 } from '@shared/downloads'
 import { DownloadRow } from '../components/DownloadRow'
 import { ExtractorPanel } from '../components/ExtractorPanel'
+import { SchedulePanel } from '../components/SchedulePanel'
 import { DownloadIcon, PauseIcon, PlayIcon, ReloadIcon, SearchIcon, TrashIcon } from '../components/ui/Icons'
 import { Card, EmptyState, PageHeader } from '../components/ui/primitives'
+import { describeWhen } from '../lib/scheduleFormat'
 import { useDownloadsStore } from '../stores/downloadsStore'
+import { useScheduleStore } from '../stores/scheduleStore'
 import { useUiStore } from '../stores/uiStore'
 
 const FILTERS: ReadonlyArray<{ id: DownloadFilter; label: string }> = [
@@ -52,6 +55,7 @@ export function DownloadsPage() {
   const setFilter = useDownloadsStore((state) => state.setFilter)
   const setQuery = useDownloadsStore((state) => state.setQuery)
   const showNotice = useUiStore((state) => state.showNotice)
+  const schedule = useScheduleStore((state) => state.state)
   const [bulkBusy, setBulkBusy] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState<BulkDownloadAction | null>(null)
 
@@ -64,6 +68,19 @@ export function DownloadsPage() {
       await window.velo.downloads.performAction(action, id)
     } catch (error) {
       showNotice(error instanceof Error ? error.message : 'The download action could not be completed.')
+    }
+  }
+
+  const handleSchedule = async (id: string, startAt: number | null): Promise<void> => {
+    try {
+      await window.velo.schedule.setStart(id, startAt)
+      showNotice(
+        startAt === null
+          ? 'Start time removed. The download stays paused until you resume it.'
+          : `Scheduled to start ${describeWhen(startAt, Date.now())}.`
+      )
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'The start time could not be set.')
     }
   }
 
@@ -124,7 +141,14 @@ export function DownloadsPage() {
       <ul className="space-y-3">
         {visible.map((item) => (
           <li key={item.id}>
-            <DownloadRow item={item} onAction={handleAction} />
+            <DownloadRow
+              item={item}
+              onAction={handleAction}
+              startAt={schedule?.startAtById[item.id] ?? null}
+              pausedBySchedule={schedule?.pausedByWindow.includes(item.id) ?? false}
+              waitingForWindow={schedule !== null && !schedule.windowOpen}
+              onSchedule={handleSchedule}
+            />
           </li>
         ))}
       </ul>
@@ -145,6 +169,8 @@ export function DownloadsPage() {
           </div>
           <ExtractorPanel source={{ kind: 'url' }} />
         </Card>
+
+        <SchedulePanel />
 
         <div className="grid grid-cols-4 gap-3">
           {SUMMARY.map((tile) => (

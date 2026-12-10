@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { BrowserApi, BrowserEvent } from '@shared/browser'
 import type { DownloadsApi, DownloadItemView } from '@shared/downloads'
 import type { ExtractorApi } from '@shared/extractor'
+import type { ScheduleApi, ScheduleState } from '@shared/schedule'
 import type { ImagesApi } from '@shared/images'
 import type { SettingsApi } from '@shared/settings'
 import type { HistoryApi } from '@shared/history'
@@ -56,8 +57,26 @@ const extractor: ExtractorApi = {
       captionIds: input.captionIds,
       entryIds: input.entryIds,
       // Without this the "Merge thumbnail into the file" checkbox never reaches the main process.
-      embedThumbnail: input.embedThumbnail
+      embedThumbnail: input.embedThumbnail,
+      // Without this a download chosen to start later would start right away.
+      startAt: input.startAt
     })
+}
+
+const schedule: ScheduleApi = {
+  get: () => ipcRenderer.invoke(IpcChannels.scheduleGet),
+  setWindow: (config) =>
+    ipcRenderer.invoke(IpcChannels.scheduleSetWindow, {
+      enabled: config.enabled,
+      startTime: config.startTime,
+      endTime: config.endTime
+    }),
+  setStart: (downloadId, startAt) => ipcRenderer.invoke(IpcChannels.scheduleSetStart, { id: downloadId, startAt }),
+  onChanged: (listener) => {
+    const handler = (_event: IpcRendererEvent, state: ScheduleState): void => listener(state)
+    ipcRenderer.on(IpcChannels.scheduleChanged, handler)
+    return () => ipcRenderer.removeListener(IpcChannels.scheduleChanged, handler)
+  }
 }
 
 const images: ImagesApi = {
@@ -123,7 +142,8 @@ const api: VeloApi = {
   settings,
   history,
   account,
-  appMenu
+  appMenu,
+  schedule
 }
 
 contextBridge.exposeInMainWorld('velo', api)

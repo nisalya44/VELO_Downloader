@@ -32,6 +32,9 @@ import { createUniversalExecutor } from './downloads/createUniversalExecutor.ts'
 import { ExtractorService } from './extractor/ExtractorService.ts'
 import { resolveExtractor } from './extractor/binaries.ts'
 import { registerExtractorIpcHandlers } from './ipc/registerExtractorHandlers.ts'
+import { DownloadScheduler } from './downloads/DownloadScheduler.ts'
+import { JsonScheduleStore } from './downloads/ScheduleStore.ts'
+import { registerScheduleIpcHandlers } from './ipc/registerScheduleHandlers.ts'
 import { createImageExecutor } from './downloads/createImageExecutor.ts'
 import { ImageService } from './images/ImageService.ts'
 import { createImagePreviewMaker } from './images/imagePreview.ts'
@@ -183,7 +186,15 @@ async function bootstrap(): Promise<void> {
     makePreview: createImagePreviewMaker(nativeImage)
   })
   downloadManager = manager
+
+  // The download schedule (daily window + per-download start times). It is loaded and set as the start
+  // gate BEFORE the manager initializes, so a download recovered at startup cannot begin outside the window.
+  const scheduler = new DownloadScheduler(manager, new JsonScheduleStore(join(downloadDirectory, 'schedule.json')))
+  await scheduler.load()
+  manager.setStartGate(() => scheduler.canStart())
+  shutdown.register('download-scheduler', () => scheduler.dispose())
   await manager.initialize()
+  await scheduler.start()
   manager.subscribe(createDownloadRecorder(history, manager.list()))
 
   const mediaDetection = new MediaDetectionCoordinator()
@@ -269,7 +280,8 @@ async function bootstrap(): Promise<void> {
   registerBrowserHandlers(windows)
   registerAppMenuHandlers(windows)
   registerDownloadIpcHandlers(windows, manager, mediaDetection, downloadFileManager)
-  registerExtractorIpcHandlers(windows, windows.tabLookup, extractorService, manager, downloadFileManager, history)
+  registerExtractorIpcHandlers(windows, windows.tabLookup, extractorService, manager, downloadFileManager, history, scheduler)
+  registerScheduleIpcHandlers(windows, scheduler)
   registerImageIpcHandlers(windows, windows.tabLookup, imageService, manager, downloadFileManager, history)
   registerSettingsIpcHandlers(windows, downloadLocation, history)
   registerHistoryIpcHandlers(windows, history)

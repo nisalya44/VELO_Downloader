@@ -36,7 +36,9 @@ export const extractorAddRequestSchema = z.strictObject({
   captionIds: z.array(z.string().regex(/^c-\d{1,2}$/)).max(20).optional(),
   entryIds: z.array(z.string().regex(/^e-\d{1,3}$/)).max(200).optional(),
   /** Merge the site's thumbnail into the finished file. Leave out for the default (on). */
-  embedThumbnail: z.boolean().optional()
+  embedThumbnail: z.boolean().optional(),
+  /** Hold the download and start it at this time (epoch ms). Leave out to start right away. */
+  startAt: z.number().int().positive().optional()
 })
 
 export const downloadBulkActionRequestSchema = z.strictObject({
@@ -67,3 +69,22 @@ export const imageAddRequestSchema = z.strictObject({
 
 export const historyRemoveSchema = z.string().min(1).max(128)
 export const historyClearSchema = z.enum(['all', 'visit', 'search', 'download', 'activity'])
+
+const clockTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+
+/** The daily download window. The two times must differ (a window that never ends is just "off"). */
+export const scheduleWindowSchema = z
+  .strictObject({
+    enabled: z.boolean(),
+    startTime: clockTime,
+    endTime: clockTime
+  })
+  .refine((value) => value.startTime !== value.endTime, {
+    message: 'The start and end time must be different.'
+  })
+
+/** Give one download its own start time, or remove it (null). */
+export const scheduleStartSchema = z.strictObject({
+  id: z.string().min(1).max(128),
+  startAt: z.number().int().positive().nullable()
+})

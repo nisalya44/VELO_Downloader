@@ -10,6 +10,7 @@ import { Toolbar } from './components/Toolbar'
 import { useAccountBridge } from './hooks/useAccountBridge'
 import { useBrowserBridge } from './hooks/useBrowserBridge'
 import { useDownloadsBridge } from './hooks/useDownloadsBridge'
+import { useScheduleBridge } from './hooks/useScheduleBridge'
 import { AboutPage } from './pages/AboutPage'
 import { DownloadsPage } from './pages/DownloadsPage'
 import { HistoryPage } from './pages/HistoryPage'
@@ -100,6 +101,7 @@ export default function App() {
   useBrowserBridge()
   useAccountBridge()
   useDownloadsBridge()
+  useScheduleBridge()
   useShortcuts()
 
   return (

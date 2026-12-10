@@ -1,6 +1,7 @@
 import type { WebContents } from 'electron'
 import type { AccountState } from '@shared/account'
 import type { DownloadItemView } from '@shared/downloads'
+import type { ScheduleState } from '@shared/schedule'
 import type { TabManager } from '../browser/TabManager'
 import type { AppWindow } from './AppWindow'
 
@@ -115,6 +116,10 @@ export class WindowHub {
 
   sendDownloadItems(items: DownloadItemView[]): void {
     for (const item of this.contexts) item.window.sendDownloadItems(items)
+  }
+
+  sendScheduleState(state: ScheduleState): void {
+    for (const item of this.contexts) item.window.sendScheduleState(state)
   }
 
   sendAccountState(state: AccountState): void {

@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { ExtractorProbeView, ExtractorStatus } from '@shared/extractor'
+import { validateStartAt } from '@shared/schedule'
 import { formatMediaDuration } from '../lib/mediaPresentation'
+import { describeWhen } from '../lib/scheduleFormat'
 import { useUiStore } from '../stores/uiStore'
 import { PlaylistPicker } from './PlaylistPicker'
+import { StartLaterField } from './StartLaterField'
 import { AlertIcon, DownloadIcon, SearchIcon } from './ui/Icons'
 import { Badge, fieldClass } from './ui/primitives'
 
@@ -55,6 +58,8 @@ export function ExtractorPanel({ source, autoScan }: { source: ExtractorSource; 
   const [thumbnailId, setThumbnailId] = useState('')
   /** Put the site's thumbnail inside the finished file. Off keeps the file exactly as downloaded. */
   const [mergeThumbnail, setMergeThumbnail] = useState(true)
+  /** When set, the download is held and starts at this time (epoch ms). Null starts it right away. */
+  const [startAt, setStartAt] = useState<number | null>(null)
   /** Ticked playlist tracks for the chosen result. Null means every track. */
   const [trackIds, setTrackIds] = useState<string[] | null>(null)
 
@@ -153,6 +158,16 @@ export function ExtractorPanel({ source, autoScan }: { source: ExtractorSource; 
       setError('Tick at least one video first.')
       return
     }
+    if (startAt !== null) {
+      const problem = validateStartAt(startAt, Date.now())
+      if (problem !== null) {
+        setError(problem)
+        return
+      }
+    }
+    // What the notice says: queued now, or scheduled for later.
+    const queued = (what: string): string =>
+      startAt === null ? `Added ${what} to the download queue.` : `Scheduled ${what} to start ${describeWhen(startAt, Date.now())}.`
     setError(null)
     setPhase('adding')
     try {
@@ -162,11 +177,12 @@ export function ExtractorPanel({ source, autoScan }: { source: ExtractorSource; 
         // Captions go with a video or an audio file alike (audio keeps them as .srt files beside it).
         captionIds,
         embedThumbnail: mergeThumbnail,
+        ...(startAt !== null ? { startAt } : {}),
         ...(view.kind === 'playlist' ? { entryIds: pickedTracks } : {})
       })
       if (mode !== 'media') {
         // The video itself can still be downloaded from the same check.
-        showNotice(`Added ${items.length === 1 ? (items[0]?.fileName ?? 'the file') : `${items.length} files`} to the download queue.`)
+        showNotice(queued(items.length === 1 ? (items[0]?.fileName ?? 'the file') : `${items.length} files`))
         setPhase('ready')
         return
       }
@@ -176,9 +192,11 @@ export function ExtractorPanel({ source, autoScan }: { source: ExtractorSource; 
       setSelectedProbe(remaining[0]?.probeId ?? '')
       setOptionId(remaining[0]?.options[0]?.id ?? '')
       showNotice(
-        items.length === 1
-          ? `Added ${items[0]?.fileName ?? 'the video'} to the download queue.`
-          : `Added ${items.length} ${captionsOnly ? 'caption files' : 'videos'} to the download queue.`
+        queued(
+          items.length === 1
+            ? (items[0]?.fileName ?? 'the video')
+            : `${items.length} ${captionsOnly ? 'caption files' : 'videos'}`
+        )
       )
       setLink('')
       setPhase(remaining.length > 0 ? 'ready' : 'idle')
@@ -401,6 +419,10 @@ export function ExtractorPanel({ source, autoScan }: { source: ExtractorSource; 
               </span>
             </span>
           </label>
+
+          <div className="mt-3">
+            <StartLaterField value={startAt} onChange={setStartAt} disabled={busy} />
+          </div>
 
           <button
             type="button"

@@ -3,6 +3,7 @@ import type { DownloadsApi } from './downloads'
 import type { SettingsApi } from './settings'
 import type { HistoryApi } from './history'
 import type { ExtractorApi } from './extractor'
+import type { ScheduleApi } from './schedule'
 import type { ImagesApi } from './images'
 import type { AccountApi } from './account'
 import type { AppMenuApi } from './appMenu'
@@ -46,6 +47,7 @@ export interface VeloApi {
   settings: SettingsApi
   history: HistoryApi
   extractor: ExtractorApi
+  schedule: ScheduleApi
   images: ImagesApi
   account: AccountApi
   appMenu: AppMenuApi
