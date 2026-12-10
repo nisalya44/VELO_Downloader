@@ -7,6 +7,8 @@ import type { AppWindow } from '../window/AppWindow'
 import type { TabManager } from '../browser/TabManager'
 import type { DownloadManager } from '../downloads/DownloadManager.ts'
 import type { DownloadFileManager } from '../downloads/DownloadFileManager.ts'
+import type { HistoryStore } from '../history/HistoryStore.ts'
+import { historyUrl } from '../history/historyEvents.ts'
 import { groupIntoFolder } from '../downloads/groupIntoFolder.ts'
 import type { ImageService } from '../images/ImageService.ts'
 
@@ -23,7 +25,8 @@ export function registerImageIpcHandlers(
   tabs: TabManager,
   service: ImageService,
   manager: DownloadManager,
-  fileManager: DownloadFileManager
+  fileManager: DownloadFileManager,
+  history: HistoryStore
 ): void {
   ipcMain.handle(IpcChannels.imagesScanTab, async (event, payload: unknown): Promise<ImageScanView> => {
     if (!isTrustedSender(appWindow, event)) throw new Error('Untrusted IPC sender')
@@ -33,6 +36,7 @@ export function registerImageIpcHandlers(
     const url = tabs.getPageUrlForMainProcess(parsed.data.tabId)
     if (url === null) throw new Error('Open a web page in this tab first.')
 
+    history.add('activity', 'Looked for images on a page', historyUrl(url) ?? '', historyUrl(url))
     const raw = await tabs.getPageImagesForMainProcess(parsed.data.tabId)
     return service.scan(url, raw, undefined, tabs.getPageTitleForMainProcess(parsed.data.tabId))
   })

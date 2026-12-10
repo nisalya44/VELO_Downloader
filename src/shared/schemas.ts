@@ -60,3 +60,6 @@ export const imageAddRequestSchema = z.strictObject({
     .min(1)
     .max(100)
 })
+
+export const historyRemoveSchema = z.string().min(1).max(128)
+export const historyClearSchema = z.enum(['all', 'visit', 'search', 'download', 'activity'])

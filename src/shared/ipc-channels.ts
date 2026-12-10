@@ -28,7 +28,10 @@ export const IpcChannels = {
   imagesAdd: 'images:add',
   settingsGetDownloadFolder: 'settings:get-download-folder',
   settingsChooseDownloadFolder: 'settings:choose-download-folder',
-  settingsResetDownloadFolder: 'settings:reset-download-folder'
+  settingsResetDownloadFolder: 'settings:reset-download-folder',
+  historyList: 'history:list',
+  historyRemove: 'history:remove',
+  historyClear: 'history:clear'
 } as const
 
 export type IpcChannel = (typeof IpcChannels)[keyof typeof IpcChannels]

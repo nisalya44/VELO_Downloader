@@ -2,6 +2,7 @@ import { BrowserWindow, dialog, ipcMain, type IpcMainInvokeEvent, type OpenDialo
 import { IpcChannels } from '@shared/ipc-channels'
 import type { AppWindow } from '../window/AppWindow'
 import type { DownloadLocation } from '../downloads/DownloadLocation.ts'
+import type { HistoryStore } from '../history/HistoryStore.ts'
 
 function requireTrusted(appWindow: AppWindow, event: IpcMainInvokeEvent): void {
   if (!appWindow.isUiSender(event.sender) || event.senderFrame?.parent !== null) {
@@ -9,7 +10,13 @@ function requireTrusted(appWindow: AppWindow, event: IpcMainInvokeEvent): void {
   }
 }
 
-export function registerSettingsIpcHandlers(appWindow: AppWindow, location: DownloadLocation): void {
+export function registerSettingsIpcHandlers(appWindow: AppWindow, location: DownloadLocation, history: HistoryStore): void {
+  const change = async (directory: string | null) => {
+    const view = await location.change(directory)
+    history.add('activity', 'Download location changed', view.path)
+    return view
+  }
+
   ipcMain.handle(IpcChannels.settingsGetDownloadFolder, (event) => {
     requireTrusted(appWindow, event)
     return location.view
@@ -25,11 +32,11 @@ export function registerSettingsIpcHandlers(appWindow: AppWindow, location: Down
     const parent = BrowserWindow.fromWebContents(event.sender)
     const result = parent === null ? await dialog.showOpenDialog(options) : await dialog.showOpenDialog(parent, options)
     const chosen = result.filePaths[0]
-    return result.canceled || chosen === undefined ? location.view : location.change(chosen)
+    return result.canceled || chosen === undefined ? location.view : change(chosen)
   })
 
   ipcMain.handle(IpcChannels.settingsResetDownloadFolder, (event) => {
     requireTrusted(appWindow, event)
-    return location.change(null)
+    return change(null)
   })
 }

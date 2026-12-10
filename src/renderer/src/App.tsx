@@ -11,6 +11,7 @@ import { useBrowserBridge } from './hooks/useBrowserBridge'
 import { useDownloadsBridge } from './hooks/useDownloadsBridge'
 import { AboutPage } from './pages/AboutPage'
 import { DownloadsPage } from './pages/DownloadsPage'
+import { HistoryPage } from './pages/HistoryPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { useTabsStore } from './stores/tabsStore'
 import { useUiStore, type AppView } from './stores/uiStore'
@@ -19,6 +20,8 @@ function renderPage(view: Exclude<AppView, 'browser'>): ReactNode {
   switch (view) {
     case 'downloads':
       return <DownloadsPage />
+    case 'history':
+      return <HistoryPage />
     case 'settings':
       return <SettingsPage />
     case 'about':

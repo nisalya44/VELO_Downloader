@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 
-export type AppView = 'browser' | 'downloads' | 'settings' | 'about' | 'diagnostics'
+export type AppView = 'browser' | 'downloads' | 'history' | 'settings' | 'about' | 'diagnostics'
 
 interface Notice {
   id: number
