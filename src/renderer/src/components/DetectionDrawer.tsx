@@ -188,7 +188,14 @@ export function DetectionDrawer() {
               <h3 className="mb-2 text-[11px] font-medium tracking-wider text-velo-muted uppercase">
                 Download from this page
               </h3>
-              <ExtractorPanel source={{ kind: 'tab', tabId: activeTab.id, hasPage: activeTab.hasPage }} />
+              <ExtractorPanel
+                source={{ kind: 'tab', tabId: activeTab.id, hasPage: activeTab.hasPage }}
+                autoScan={{
+                  open: open && !audioMode && !imageMode,
+                  pageKey: activeTab.hasPage ? `${activeTab.id}|${activeTab.url}` : null,
+                  loading: activeTab.loading
+                }}
+              />
             </section>
           ) : null}
         </div>
@@ -239,7 +246,7 @@ export function DetectionDrawer() {
                     <Badge tone="accent">Streaming</Badge>
                   </div>
                   <p className="mt-1 text-[11px] leading-relaxed text-velo-muted">
-                    Playback activity only, not a direct file. Use "Find downloads on this page" above.
+                    Playback activity only, not a direct file. Use "Scan this page again" above.
                   </p>
                 </article>
               ))}
@@ -314,7 +321,7 @@ export function DetectionDrawer() {
                       </p>
                     ) : !canDownload ? (
                       <p className="mt-2 text-[11px] leading-relaxed text-velo-muted">
-                        Streaming manifest or browser-only video. Use "Find downloads on this page" above.
+                        Streaming manifest or browser-only video. Use "Scan this page again" above.
                       </p>
                     ) : null}
                   </article>

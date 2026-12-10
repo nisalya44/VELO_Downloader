@@ -39,6 +39,10 @@ export const extractorAddRequestSchema = z.strictObject({
   embedThumbnail: z.boolean().optional()
 })
 
+export const downloadBulkActionRequestSchema = z.strictObject({
+  action: z.enum(['pause-all', 'resume-all', 'retry-all', 'delete-unfinished', 'delete-all'])
+})
+
 export const downloadActionRequestSchema = z.strictObject({
   action: z.enum(['pause', 'resume', 'cancel', 'retry', 'remove', 'open-file', 'open-folder']),
   id: z.string().min(1).max(128)

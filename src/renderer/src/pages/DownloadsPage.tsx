@@ -1,8 +1,15 @@
-import { useMemo } from 'react'
-import { countDownloadsByFilter, filterDownloads, type DownloadAction, type DownloadFilter } from '@shared/downloads'
+import { useMemo, useState } from 'react'
+import {
+  countBulkTargets,
+  countDownloadsByFilter,
+  filterDownloads,
+  type BulkDownloadAction,
+  type DownloadAction,
+  type DownloadFilter
+} from '@shared/downloads'
 import { DownloadRow } from '../components/DownloadRow'
 import { ExtractorPanel } from '../components/ExtractorPanel'
-import { DownloadIcon, SearchIcon } from '../components/ui/Icons'
+import { DownloadIcon, PauseIcon, PlayIcon, ReloadIcon, SearchIcon, TrashIcon } from '../components/ui/Icons'
 import { Card, EmptyState, PageHeader } from '../components/ui/primitives'
 import { useDownloadsStore } from '../stores/downloadsStore'
 import { useUiStore } from '../stores/uiStore'
@@ -23,6 +30,17 @@ const SUMMARY: ReadonlyArray<{ id: DownloadFilter; label: string }> = [
   { id: 'failed', label: 'Failed or cancelled' }
 ]
 
+const BULK_DONE: Record<BulkDownloadAction, string> = {
+  'pause-all': 'paused',
+  'resume-all': 'continued',
+  'retry-all': 'restarted',
+  'delete-unfinished': 'removed from the list',
+  'delete-all': 'removed from the list'
+}
+
+const bulkButtonClass =
+  'app-no-drag inline-flex h-8 items-center gap-1.5 rounded-lg border border-velo-border px-3 text-xs text-velo-text transition-colors enabled:hover:border-velo-accent disabled:cursor-not-allowed disabled:opacity-40'
+
 /**
  * Downloads page. Everything shown comes from the downloads store, which the Phase 5
  * download engine will fill. Until then the store is empty and the page says so.
@@ -34,8 +52,11 @@ export function DownloadsPage() {
   const setFilter = useDownloadsStore((state) => state.setFilter)
   const setQuery = useDownloadsStore((state) => state.setQuery)
   const showNotice = useUiStore((state) => state.showNotice)
+  const [bulkBusy, setBulkBusy] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState<BulkDownloadAction | null>(null)
 
   const counts = useMemo(() => countDownloadsByFilter(items), [items])
+  const targets = useMemo(() => countBulkTargets(items), [items])
   const visible = useMemo(() => filterDownloads(items, filter, query), [items, filter, query])
 
   const handleAction = async (action: DownloadAction, id: string): Promise<void> => {
@@ -43,6 +64,21 @@ export function DownloadsPage() {
       await window.velo.downloads.performAction(action, id)
     } catch (error) {
       showNotice(error instanceof Error ? error.message : 'The download action could not be completed.')
+    }
+  }
+
+  const handleBulk = async (action: BulkDownloadAction): Promise<void> => {
+    setConfirmingDelete(null)
+    setBulkBusy(true)
+    try {
+      const result = await window.velo.downloads.performBulkAction(action)
+      const noun = result.affected === 1 ? 'download' : 'downloads'
+      const failedNote = result.failed > 0 ? ` ${result.failed} could not be changed.` : ''
+      showNotice(`${result.affected} ${noun} ${BULK_DONE[action]}.${failedNote}`)
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : 'The download action could not be completed.')
+    } finally {
+      setBulkBusy(false)
     }
   }
 
@@ -155,6 +191,84 @@ export function DownloadsPage() {
             })}
           </div>
         </div>
+
+        {items.length > 0 ? (
+          <div role="group" aria-label="Actions for all downloads" className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={bulkBusy || targets['pause-all'] === 0}
+              onClick={() => void handleBulk('pause-all')}
+              className={bulkButtonClass}
+            >
+              <PauseIcon size={14} />
+              Pause all
+              <span className="text-velo-muted tabular-nums">{targets['pause-all']}</span>
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy || targets['resume-all'] === 0}
+              onClick={() => void handleBulk('resume-all')}
+              className={bulkButtonClass}
+            >
+              <PlayIcon size={14} />
+              Continue all
+              <span className="text-velo-muted tabular-nums">{targets['resume-all']}</span>
+            </button>
+            <button
+              type="button"
+              disabled={bulkBusy || targets['retry-all'] === 0}
+              onClick={() => void handleBulk('retry-all')}
+              className={bulkButtonClass}
+            >
+              <ReloadIcon size={14} />
+              Restart all
+              <span className="text-velo-muted tabular-nums">{targets['retry-all']}</span>
+            </button>
+
+            {confirmingDelete !== null ? (
+              <span className="inline-flex items-center gap-2 rounded-lg border border-velo-danger/40 bg-velo-danger/10 py-1 pr-1 pl-3 text-xs text-velo-text">
+                {confirmingDelete === 'delete-unfinished'
+                  ? `Remove ${targets['delete-unfinished']} unfinished download(s) and their partial files? Completed downloads are kept.`
+                  : `Remove all ${targets['delete-all']} downloads from the list? Finished files stay in your folder.`}
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulk(confirmingDelete)}
+                  className="app-no-drag h-6 rounded-md bg-velo-danger px-2.5 text-xs font-medium text-white disabled:opacity-50"
+                >
+                  Delete
+                </button>
+                <button type="button" onClick={() => setConfirmingDelete(null)} className="app-no-drag h-6 rounded-md px-2 text-xs text-velo-muted hover:text-velo-text">
+                  Cancel
+                </button>
+              </span>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={bulkBusy || targets['delete-unfinished'] === 0}
+                  onClick={() => setConfirmingDelete('delete-unfinished')}
+                  title="Removes running, waiting, paused, failed and cancelled downloads. Completed downloads are not touched."
+                  className={`${bulkButtonClass} enabled:hover:border-velo-danger enabled:hover:text-velo-danger`}
+                >
+                  <TrashIcon size={14} />
+                  Delete unfinished
+                  <span className="text-velo-muted tabular-nums">{targets['delete-unfinished']}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy || targets['delete-all'] === 0}
+                  onClick={() => setConfirmingDelete('delete-all')}
+                  className={`${bulkButtonClass} enabled:hover:border-velo-danger enabled:hover:text-velo-danger`}
+                >
+                  <TrashIcon size={14} />
+                  Delete all
+                  <span className="text-velo-muted tabular-nums">{targets['delete-all']}</span>
+                </button>
+              </>
+            )}
+          </div>
+        ) : null}
 
         {renderList()}
       </div>

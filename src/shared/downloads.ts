@@ -167,6 +167,57 @@ export function countDownloadsByFilter(items: readonly DownloadItemView[]): Reco
   return counts
 }
 
+/** Actions that apply to many downloads at once. */
+export type BulkDownloadAction = 'pause-all' | 'resume-all' | 'retry-all' | 'delete-unfinished' | 'delete-all'
+
+export const BULK_DOWNLOAD_ACTIONS: readonly BulkDownloadAction[] = ['pause-all', 'resume-all', 'retry-all', 'delete-unfinished', 'delete-all']
+
+export interface BulkDownloadResult {
+  /** Downloads the action was applied to. */
+  affected: number
+  /** Downloads it could not be applied to (the rest were still done). */
+  failed: number
+}
+
+/**
+ * Which downloads each bulk action applies to.
+ * pause-all: waiting and running downloads. resume-all: paused ones, continuing where they stopped.
+ * retry-all: failed or cancelled ones, started again. delete-unfinished: everything that is not finished yet
+ * (running, waiting, paused, failed, cancelled); completed downloads are never touched.
+ * delete-all: every download in the list, completed ones included.
+ */
+export function bulkActionApplies(action: BulkDownloadAction, status: DownloadStatus): boolean {
+  switch (action) {
+    case 'pause-all':
+      return status === 'queued' || status === 'downloading'
+    case 'resume-all':
+      return status === 'paused'
+    case 'retry-all':
+      return status === 'failed' || status === 'cancelled'
+    case 'delete-unfinished':
+      return status !== 'completed'
+    case 'delete-all':
+      return true
+  }
+}
+
+/** How many downloads each bulk action would affect right now. */
+export function countBulkTargets(items: readonly { status: DownloadStatus }[]): Record<BulkDownloadAction, number> {
+  const counts: Record<BulkDownloadAction, number> = {
+    'pause-all': 0,
+    'resume-all': 0,
+    'retry-all': 0,
+    'delete-unfinished': 0,
+    'delete-all': 0
+  }
+  for (const item of items) {
+    for (const action of BULK_DOWNLOAD_ACTIONS) {
+      if (bulkActionApplies(action, item.status)) counts[action] += 1
+    }
+  }
+  return counts
+}
+
 /** Request to queue one direct media candidate already known to the main process. */
 export interface MediaDownloadRequest {
   tabId: string
@@ -178,5 +229,6 @@ export interface DownloadsApi {
   list(): Promise<DownloadItemView[]>
   addFromMedia(input: MediaDownloadRequest): Promise<DownloadItemView>
   performAction(action: DownloadAction, id: string): Promise<void>
+  performBulkAction(action: BulkDownloadAction): Promise<BulkDownloadResult>
   onItemsChanged(listener: (items: DownloadItemView[]) => void): () => void
 }

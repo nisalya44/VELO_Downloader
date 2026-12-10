@@ -199,10 +199,19 @@ export class TabManager {
     this.tabs.set(record.id, record)
     if (options.after !== undefined) this.moveAfter(record, options.after)
     if (options.activate !== false) this.activeId = record.id
-    if (input !== undefined && input.trim() !== '') this.navigate(input, record.id)
+    const blank = input === undefined || input.trim() === ''
+    if (!blank) this.navigate(input, record.id)
     this.applyLayout()
     this.scheduleEmit()
+    // A new empty tab is for typing an address, so the address bar gets the keyboard straight away.
+    if (blank && options.activate !== false) this.focusAddressBar()
     return record.id
+  }
+
+  /** Moves the keyboard to VELO's address bar, even when a website currently has focus. */
+  private focusAddressBar(): void {
+    this.host.focusUi()
+    this.host.sendToUi({ type: 'command', command: 'focus-address' })
   }
 
   activateTab(id: string): void {
@@ -231,6 +240,7 @@ export class TabManager {
       const fresh = this.createRecord()
       this.tabs.set(fresh.id, fresh)
       this.activeId = fresh.id
+      this.focusAddressBar()
     } else {
       this.activeId = next
     }
@@ -801,8 +811,7 @@ export class TabManager {
       if (key === 't') this.newTab()
       else if (key === 'w') this.closeTab(record.id)
       else if (key === 'l') {
-        this.host.focusUi()
-        this.host.sendToUi({ type: 'command', command: 'focus-address' })
+        this.focusAddressBar()
       } else if (key === 'j') {
         this.host.sendToUi({ type: 'command', command: 'open-downloads' })
       } else if (key === 'r') this.reload()

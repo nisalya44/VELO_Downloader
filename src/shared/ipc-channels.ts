@@ -19,6 +19,7 @@ export const IpcChannels = {
   downloadsList: 'downloads:list',
   downloadsAddFromMedia: 'downloads:add-from-media',
   downloadsAction: 'downloads:action',
+  downloadsBulkAction: 'downloads:bulk-action',
   downloadsChanged: 'downloads:changed',
   extractorGetStatus: 'extractor:get-status',
   extractorProbeTab: 'extractor:probe-tab',

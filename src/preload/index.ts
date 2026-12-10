@@ -35,6 +35,7 @@ const downloads: DownloadsApi = {
   list: () => ipcRenderer.invoke(IpcChannels.downloadsList),
   addFromMedia: (input) => ipcRenderer.invoke(IpcChannels.downloadsAddFromMedia, input),
   performAction: (action, id) => ipcRenderer.invoke(IpcChannels.downloadsAction, { action, id }),
+  performBulkAction: (action) => ipcRenderer.invoke(IpcChannels.downloadsBulkAction, { action }),
   onItemsChanged: (listener) => {
     const handler = (_event: IpcRendererEvent, items: DownloadItemView[]): void => listener(items)
     ipcRenderer.on(IpcChannels.downloadsChanged, handler)

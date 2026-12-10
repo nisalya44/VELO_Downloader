@@ -4,12 +4,14 @@ import type { DownloadAction } from '@shared/downloads'
 import { IpcChannels } from '@shared/ipc-channels'
 import {
   downloadActionRequestSchema,
+  downloadBulkActionRequestSchema,
   mediaDownloadInputSchema
 } from '@shared/schemas'
 import type { AppWindow } from '../window/AppWindow'
 import { DownloadFileManager } from '../downloads/DownloadFileManager.ts'
 import { DownloadManager } from '../downloads/DownloadManager.ts'
 import { createMediaDownloadRecord } from '../downloads/createMediaDownloadRecord.ts'
+import { runBulkDownloadAction } from '../downloads/bulkActions.ts'
 import { MediaDetectionCoordinator } from '../media/MediaDetectionCoordinator.ts'
 
 function isTrustedSender(appWindow: AppWindow, event: IpcMainInvokeEvent): boolean {
@@ -61,6 +63,27 @@ export function registerDownloadIpcHandlers(
       parsed.data.candidateId
     )
     return manager.add(record)
+  })
+
+  ipcMain.handle(IpcChannels.downloadsBulkAction, async (event, payload: unknown) => {
+    if (!isTrustedSender(appWindow, event)) throw new Error('Untrusted IPC sender')
+    const parsed = downloadBulkActionRequestSchema.safeParse(payload)
+    if (!parsed.success) throw new Error('Invalid download action request.')
+
+    return runBulkDownloadAction(parsed.data.action, {
+      list: () => manager.list(),
+      pause: (id) => manager.pause(id),
+      resume: (id) => manager.resume(id),
+      retry: (id) => manager.retry(id),
+      cancel: (id) => manager.cancel(id),
+      remove: (id) => manager.remove(id),
+      discardPartialFiles: async (id) => {
+        const record = manager.getRecordForMainProcess(id)
+        if (!record) return
+        await fileManager.removePartial(record.partialPath)
+        await fileManager.removeWorkDirectory(record.partialPath)
+      }
+    })
   })
 
   ipcMain.handle(IpcChannels.downloadsAction, async (event, payload: unknown) => {

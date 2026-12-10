@@ -41,6 +41,7 @@ export function Toolbar() {
 
     lastHandledAddressFocusRequest = addressFocusRequest
     addressInputRef.current?.focus()
+    addressInputRef.current?.select()
   }, [addressFocusRequest])
 
   // Each tab has its own address; show it when the active tab changes.

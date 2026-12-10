@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { ExtractorProbeView, ExtractorStatus } from '@shared/extractor'
 import { formatMediaDuration } from '../lib/mediaPresentation'
 import { useUiStore } from '../stores/uiStore'
@@ -9,6 +9,17 @@ import { Badge, fieldClass } from './ui/primitives'
 export type ExtractorSource =
   | { kind: 'tab'; tabId: string; hasPage: boolean }
   | { kind: 'url' }
+
+/**
+ * Makes the tab version scan by itself, like the audio panel: when the panel is opened and again
+ * when the page changes. Without it the person has to press the button.
+ */
+export interface ExtractorAutoScan {
+  open: boolean
+  /** Identifies the loaded page (tab and address). Null while there is no page to scan. */
+  pageKey: string | null
+  loading: boolean
+}
 
 type Phase = 'idle' | 'checking' | 'ready' | 'adding'
 
@@ -31,7 +42,7 @@ function errorText(error: unknown, fallback: string): string {
  * link with the extraction engine, then queues the chosen quality. The renderer only
  * ever sees a title, thumbnail and quality list; the real URL stays in the main process.
  */
-export function ExtractorPanel({ source }: { source: ExtractorSource }) {
+export function ExtractorPanel({ source, autoScan }: { source: ExtractorSource; autoScan?: ExtractorAutoScan }) {
   const showNotice = useUiStore((state) => state.showNotice)
   const [status, setStatus] = useState<ExtractorStatus | null>(null)
   const [phase, setPhase] = useState<Phase>('idle')
@@ -48,6 +59,9 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
   const [trackIds, setTrackIds] = useState<string[] | null>(null)
 
   const tabKey = source.kind === 'tab' ? source.tabId : null
+  /** Only the newest check may show its answer. */
+  const latestCheck = useRef(0)
+  const scannedPage = useRef<string | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -66,6 +80,7 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
 
   // A different tab means a different page: drop any earlier result.
   useEffect(() => {
+    latestCheck.current += 1
     setResults([])
     setSelectedProbe('')
     setError(null)
@@ -84,8 +99,9 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
     setOptionId(view.options[0]?.id ?? '')
   }
 
-  const check = useCallback(async (): Promise<void> => {
-    if (phase === 'checking' || phase === 'adding') return
+  const check = useCallback(async (force = false): Promise<void> => {
+    if (!force && (phase === 'checking' || phase === 'adding')) return
+    const request = ++latestCheck.current
     setPhase('checking')
     setError(null)
     setResults([])
@@ -95,15 +111,40 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
         source.kind === 'tab'
           ? await window.velo.extractor.probeTab(source.tabId)
           : [await window.velo.extractor.probeUrl(link)]
+      if (request !== latestCheck.current) return
       setResults(found)
       setSelectedProbe(found[0]?.probeId ?? '')
       setOptionId(found[0]?.options[0]?.id ?? '')
       setPhase('ready')
     } catch (caught) {
+      if (request !== latestCheck.current) return
       setError(errorText(caught, 'This link could not be checked.'))
       setPhase('idle')
     }
   }, [phase, source, link])
+
+  const autoOpen = autoScan?.open ?? false
+  const autoPageKey = autoScan?.pageKey ?? null
+  const autoLoading = autoScan?.loading ?? false
+  const autoEnabled = autoScan !== undefined && source.kind === 'tab'
+
+  useEffect(() => {
+    if (!autoEnabled) return
+    // A different page means different videos: drop the old list.
+    if (scannedPage.current !== null && scannedPage.current !== autoPageKey) {
+      scannedPage.current = null
+      latestCheck.current += 1
+      setResults([])
+      setSelectedProbe('')
+      setError(null)
+      setPhase('idle')
+    }
+    if (!autoOpen || autoPageKey === null || autoLoading || scannedPage.current === autoPageKey) return
+    // Without the engine there is nothing to scan with; the notice above already says so.
+    if (phase === 'adding' || (status !== null && !status.available)) return
+    scannedPage.current = autoPageKey
+    void check(true)
+  }, [autoEnabled, autoOpen, autoPageKey, autoLoading, phase, status, check])
 
   const add = async (mode: 'media' | 'captions' | 'thumbnail' = 'media'): Promise<void> => {
     const captionsOnly = mode === 'captions'
@@ -200,7 +241,7 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
           onClick={() => void check()}
           className="app-no-drag inline-flex h-9 items-center rounded-lg border border-velo-accent/50 bg-velo-accent/10 px-3 text-xs font-medium text-velo-text transition-colors hover:bg-velo-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
         >
-          {phase === 'checking' ? 'Checking this page...' : 'Find downloads on this page'}
+          {phase === 'checking' ? 'Looking for videos...' : autoEnabled ? 'Scan this page again' : 'Find downloads on this page'}
         </button>
       )}
 
@@ -212,7 +253,9 @@ export function ExtractorPanel({ source }: { source: ExtractorSource }) {
 
       {source.kind === 'tab' && results.length === 0 && phase === 'idle' ? (
         <p className="text-[11px] leading-relaxed text-velo-muted">
-          For a movie or episode, start playing it first, then click the button. VELO can then see the real video, not just the trailer.
+          {autoEnabled
+            ? 'Missing something? For a movie or episode, start playing it, wait a few seconds, then scan again. VELO can then see the real video, not just the trailer.'
+            : 'For a movie or episode, start playing it first, then click the button. VELO can then see the real video, not just the trailer.'}
         </p>
       ) : null}
 
