@@ -9,6 +9,8 @@ import { StartLaterField } from './StartLaterField'
 import { CheckIcon, DownloadIcon } from './ui/Icons'
 import { fieldClass } from './ui/primitives'
 import { CheckOption } from './ui/CheckOption'
+import { AdSection } from './AdSection'
+import { announceAds, splitAds } from '../lib/ads'
 
 interface AudioDetectionPanelProps {
   open: boolean
@@ -75,7 +77,9 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
     setScanning(true)
     try {
       const found = await window.velo.extractor.probeTabAudio(tabId)
-      if (request === latestScan.current) setResults(found)
+      if (request !== latestScan.current) return
+      setResults(found)
+      announceAds(splitAds(found).ads.length, 'audio')
     } catch (caught) {
       if (request === latestScan.current) setError(errorText(caught, 'This page could not be checked.'))
     } finally {
@@ -95,8 +99,8 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
   }, [open, pageKey, loading, scan, reset])
 
   useEffect(() => {
-    onCountChange(results.length)
-  }, [results.length, onCountChange])
+    onCountChange(splitAds(results).content.length)
+  }, [results, onCountChange])
 
   /** A start time that has already passed is refused here, before anything is queued. */
   const startProblem = (): string | null => (startAt === null ? null : validateStartAt(startAt, Date.now()))
@@ -170,6 +174,130 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
     }
   }
 
+  const { content, ads } = splitAds(results)
+
+  const card = (view: ExtractorProbeView) => {
+    const done = added.has(view.probeId)
+    const tracks = trackPicks[view.probeId] ?? view.entries.map((entry) => entry.id)
+    return (
+      <article key={view.probeId} className="rounded-lg border border-velo-border bg-velo-card px-3 py-2.5">
+        <h3 className="line-clamp-2 text-[13px] font-semibold text-velo-text">{view.title}</h3>
+        <p className="mt-0.5 truncate text-[11px] text-velo-muted">
+          {[
+            sourceLabel(view),
+            view.site,
+            view.durationSeconds !== null ? formatMediaDuration(view.durationSeconds) : null
+          ]
+            .filter((part): part is string => part !== null)
+            .join(' · ')}
+        </p>
+        {view.kind === 'playlist' && !done ? (
+          <PlaylistPicker
+            noun="tracks"
+            entries={view.entries}
+            selected={tracks}
+            disabled={adding !== null}
+            onChange={(next) => setTrackPicks((current) => ({ ...current, [view.probeId]: next }))}
+          />
+        ) : null}
+        <div className="mt-2 flex flex-col gap-2">
+          <select
+            aria-label={`Audio format for ${view.title}`}
+            value={choices[view.probeId] ?? view.options[0]?.id ?? ''}
+            disabled={done || adding !== null}
+            onChange={(event) => setChoices((current) => ({ ...current, [view.probeId]: event.target.value }))}
+            className={`${fieldClass} w-full`}
+          >
+            {view.options.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+                {option.detail ? ` - ${option.detail}` : ''}
+              </option>
+            ))}
+          </select>
+          <CheckOption
+            checked={mergeThumbnail}
+            disabled={done || adding !== null}
+            onChange={setMergeThumbnail}
+          >
+            Merge thumbnail into the file
+          </CheckOption>
+          <StartLaterField value={startAt} onChange={setStartAt} disabled={done || adding !== null} />
+          <button
+            type="button"
+            disabled={done || adding !== null || (view.kind === 'playlist' && tracks.length === 0)}
+            onClick={() => void add(view)}
+            className="app-no-drag inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-velo-accent/50 bg-velo-accent/10 px-3 text-xs font-medium text-velo-text transition-colors hover:bg-velo-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {done ? <CheckIcon size={14} /> : <DownloadIcon size={14} />}
+            {done
+              ? 'Added'
+              : adding === view.probeId
+                ? 'Adding...'
+                : view.kind === 'playlist'
+                  ? tracks.length === view.entries.length
+                    ? `Download whole playlist (${tracks.length})`
+                    : `Download ${tracks.length} selected`
+                  : 'Download'}
+          </button>
+        </div>
+        {view.captions.length > 0 && !done ? (
+          <fieldset disabled={adding !== null} className="mt-2 space-y-1.5 border-t border-velo-border pt-2">
+            <legend className="text-[10px] tracking-wider text-velo-muted uppercase">
+              Captions (SRT, saved beside the audio)
+            </legend>
+            <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-lg border border-velo-border bg-velo-bg/40 p-1">
+              {view.captions.map((caption) => {
+                const picked = captionPicks[view.probeId] ?? []
+                return (
+                  <CheckOption
+                    key={caption.id}
+                    checked={picked.includes(caption.id)}
+                    onChange={(checked) =>
+                      setCaptionPicks((current) => ({
+                        ...current,
+                        [view.probeId]: checked
+                          ? [...picked, caption.id].slice(0, 20)
+                          : picked.filter((id) => id !== caption.id)
+                      }))
+                    }
+                  >
+                    {caption.label}
+                  </CheckOption>
+                )
+              })}
+            </div>
+          </fieldset>
+        ) : null}
+        {view.thumbnails.length > 0 && !done ? (
+          <div className="mt-2 flex flex-col gap-2 border-t border-velo-border pt-2">
+            <select
+              aria-label={`Thumbnail size for ${view.title}`}
+              value={pictures[view.probeId] ?? view.thumbnails[0]?.id ?? ''}
+              disabled={adding !== null}
+              onChange={(event) => setPictures((current) => ({ ...current, [view.probeId]: event.target.value }))}
+              className={`${fieldClass} w-full`}
+            >
+              {view.thumbnails.map((picture) => (
+                <option key={picture.id} value={picture.id}>
+                  Thumbnail - {picture.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              disabled={adding !== null}
+              onClick={() => void addPicture(view)}
+              className="app-no-drag inline-flex h-9 w-full items-center justify-center rounded-lg border border-velo-border px-3 text-xs font-medium text-velo-text transition-colors hover:border-velo-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {view.kind === 'playlist' ? 'Download thumbnails only (selected tracks)' : 'Download thumbnail only'}
+            </button>
+          </div>
+        ) : null}
+      </article>
+    )
+  }
+
   return (
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
       <p className="truncate text-xs text-velo-muted">
@@ -195,127 +323,11 @@ export function AudioDetectionPanel({ open, tab, onCountChange }: AudioDetection
         <p className="text-[11px] leading-relaxed text-velo-muted">Open a website to find its audio.</p>
       ) : null}
 
-      {results.map((view) => {
-        const done = added.has(view.probeId)
-        const tracks = trackPicks[view.probeId] ?? view.entries.map((entry) => entry.id)
-        return (
-          <article key={view.probeId} className="rounded-lg border border-velo-border bg-velo-card px-3 py-2.5">
-            <h3 className="line-clamp-2 text-[13px] font-semibold text-velo-text">{view.title}</h3>
-            <p className="mt-0.5 truncate text-[11px] text-velo-muted">
-              {[
-                sourceLabel(view),
-                view.site,
-                view.durationSeconds !== null ? formatMediaDuration(view.durationSeconds) : null
-              ]
-                .filter((part): part is string => part !== null)
-                .join(' · ')}
-            </p>
-            {view.kind === 'playlist' && !done ? (
-              <PlaylistPicker
-                noun="tracks"
-                entries={view.entries}
-                selected={tracks}
-                disabled={adding !== null}
-                onChange={(next) => setTrackPicks((current) => ({ ...current, [view.probeId]: next }))}
-              />
-            ) : null}
-            <div className="mt-2 flex flex-col gap-2">
-              <select
-                aria-label={`Audio format for ${view.title}`}
-                value={choices[view.probeId] ?? view.options[0]?.id ?? ''}
-                disabled={done || adding !== null}
-                onChange={(event) => setChoices((current) => ({ ...current, [view.probeId]: event.target.value }))}
-                className={`${fieldClass} w-full`}
-              >
-                {view.options.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                    {option.detail ? ` - ${option.detail}` : ''}
-                  </option>
-                ))}
-              </select>
-              <CheckOption
-                checked={mergeThumbnail}
-                disabled={done || adding !== null}
-                onChange={setMergeThumbnail}
-              >
-                Merge thumbnail into the file
-              </CheckOption>
-              <StartLaterField value={startAt} onChange={setStartAt} disabled={done || adding !== null} />
-              <button
-                type="button"
-                disabled={done || adding !== null || (view.kind === 'playlist' && tracks.length === 0)}
-                onClick={() => void add(view)}
-                className="app-no-drag inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-velo-accent/50 bg-velo-accent/10 px-3 text-xs font-medium text-velo-text transition-colors hover:bg-velo-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {done ? <CheckIcon size={14} /> : <DownloadIcon size={14} />}
-                {done
-                  ? 'Added'
-                  : adding === view.probeId
-                    ? 'Adding...'
-                    : view.kind === 'playlist'
-                      ? tracks.length === view.entries.length
-                        ? `Download whole playlist (${tracks.length})`
-                        : `Download ${tracks.length} selected`
-                      : 'Download'}
-              </button>
-            </div>
-            {view.captions.length > 0 && !done ? (
-              <fieldset disabled={adding !== null} className="mt-2 space-y-1.5 border-t border-velo-border pt-2">
-                <legend className="text-[10px] tracking-wider text-velo-muted uppercase">
-                  Captions (SRT, saved beside the audio)
-                </legend>
-                <div className="max-h-40 space-y-0.5 overflow-y-auto rounded-lg border border-velo-border bg-velo-bg/40 p-1">
-                  {view.captions.map((caption) => {
-                    const picked = captionPicks[view.probeId] ?? []
-                    return (
-                      <CheckOption
-                        key={caption.id}
-                        checked={picked.includes(caption.id)}
-                        onChange={(checked) =>
-                          setCaptionPicks((current) => ({
-                            ...current,
-                            [view.probeId]: checked
-                              ? [...picked, caption.id].slice(0, 20)
-                              : picked.filter((id) => id !== caption.id)
-                          }))
-                        }
-                      >
-                        {caption.label}
-                      </CheckOption>
-                    )
-                  })}
-                </div>
-              </fieldset>
-            ) : null}
-            {view.thumbnails.length > 0 && !done ? (
-              <div className="mt-2 flex flex-col gap-2 border-t border-velo-border pt-2">
-                <select
-                  aria-label={`Thumbnail size for ${view.title}`}
-                  value={pictures[view.probeId] ?? view.thumbnails[0]?.id ?? ''}
-                  disabled={adding !== null}
-                  onChange={(event) => setPictures((current) => ({ ...current, [view.probeId]: event.target.value }))}
-                  className={`${fieldClass} w-full`}
-                >
-                  {view.thumbnails.map((picture) => (
-                    <option key={picture.id} value={picture.id}>
-                      Thumbnail - {picture.label}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={adding !== null}
-                  onClick={() => void addPicture(view)}
-                  className="app-no-drag inline-flex h-9 w-full items-center justify-center rounded-lg border border-velo-border px-3 text-xs font-medium text-velo-text transition-colors hover:border-velo-accent/50 disabled:cursor-not-allowed disabled:opacity-50"
-                >
-                  {view.kind === 'playlist' ? 'Download thumbnails only (selected tracks)' : 'Download thumbnail only'}
-                </button>
-              </div>
-            ) : null}
-          </article>
-        )
-      })}
+      {content.map(card)}
+
+      <AdSection count={ads.length}>
+        {ads.map(card)}
+      </AdSection>
 
       {hasPage ? (
         <p className="text-[11px] leading-relaxed text-velo-muted">

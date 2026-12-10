@@ -5,6 +5,8 @@ import { useUiStore } from '../stores/uiStore'
 import { CheckIcon, DownloadIcon, ImageIcon } from './ui/Icons'
 import { fieldClass } from './ui/primitives'
 import { CheckMark } from './ui/CheckOption'
+import { AdSection } from './AdSection'
+import { announceAds, splitAds } from '../lib/ads'
 
 interface ImageDetectionPanelProps {
   open: boolean
@@ -92,7 +94,9 @@ export function ImageDetectionPanel({ open, tab, onCountChange }: ImageDetection
     setScanning(true)
     try {
       const result = await window.velo.images.scanTab(tabId)
-      if (request === latestScan.current) setScan(result)
+      if (request !== latestScan.current) return
+      setScan(result)
+      announceAds(splitAds(result.images).ads.length, 'picture')
     } catch (caught) {
       if (request === latestScan.current) setError(errorText(caught, 'This page could not be checked.'))
     } finally {
@@ -112,20 +116,21 @@ export function ImageDetectionPanel({ open, tab, onCountChange }: ImageDetection
   }, [open, pageKey, loading, runScan, reset])
 
   const minEdge = SIZE_FILTERS.find((entry) => entry.id === filter)?.minEdge ?? 0
+  const { content, ads } = useMemo(() => splitAds(scan?.images ?? []), [scan])
   const visible = useMemo(
     () =>
-      (scan?.images ?? []).filter((image) => {
+      content.filter((image) => {
         if (minEdge === 0) return true
         const longest = Math.max(image.width ?? 0, image.height ?? 0)
         // A picture whose size is not known is kept: hiding it could hide the one that is wanted.
         return longest === 0 || longest >= minEdge
       }),
-    [scan, minEdge]
+    [content, minEdge]
   )
 
   useEffect(() => {
-    onCountChange(scan?.images.length ?? 0)
-  }, [scan, onCountChange])
+    onCountChange(content.length)
+  }, [content, onCountChange])
 
   const optionFor = (image: ImageItemView): string => {
     const picked = choices[image.id]
@@ -182,9 +187,75 @@ export function ImageDetectionPanel({ open, tab, onCountChange }: ImageDetection
     }
   }
 
-  const chosen = visible.filter((image) => selected.has(image.id))
+  // "Select all" leaves ads alone, but an ad ticked by hand is downloaded with the rest.
+  const chosenAds = ads.filter((image) => selected.has(image.id))
+  const chosenContent = visible.filter((image) => selected.has(image.id))
+  const chosen = [...chosenContent, ...chosenAds]
   const allVisibleChosen = visible.length > 0 && visible.every((image) => selected.has(image.id))
   const converting = (scan?.images ?? []).some((image) => image.options.some((option) => option.id === 'i-jpg'))
+
+  const card = (image: ImageItemView) => {
+    const done = added.has(image.id)
+    const ticked = selected.has(image.id)
+    return (
+      <article
+        key={image.id}
+        className={`rounded-lg border bg-velo-card px-3 py-2.5 ${ticked ? 'border-velo-accent/60' : 'border-velo-border'}`}
+      >
+        <div className="flex items-start gap-3">
+          <label className="app-no-drag relative flex shrink-0 cursor-pointer items-center pt-1 has-[:focus-visible]:rounded has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-velo-accent-hover">
+            <input
+              type="checkbox"
+              className="sr-only"
+              aria-label={`Select ${image.name}`}
+              checked={ticked}
+              disabled={adding}
+              onChange={() => toggle(image.id)}
+            />
+            <CheckMark checked={ticked} />
+          </label>
+          <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-velo-border bg-velo-surface text-velo-muted">
+            {image.previewUrl !== null ? (
+              <img src={image.previewUrl} alt="" className="h-full w-full object-cover" />
+            ) : (
+              <ImageIcon size={22} />
+            )}
+          </div>
+          <div className="min-w-0 flex-1">
+            <h3 className="truncate text-[13px] font-semibold text-velo-text" title={image.name}>
+              {image.name}
+            </h3>
+            <p className="mt-0.5 truncate text-[11px] text-velo-muted">{describe(image) || 'Size not known yet'}</p>
+          </div>
+        </div>
+        <div className="mt-2 flex flex-col gap-2">
+          <select
+            aria-label={`Quality for ${image.name}`}
+            value={optionFor(image)}
+            disabled={done || adding}
+            onChange={(event) => setChoices((current) => ({ ...current, [image.id]: event.target.value }))}
+            className={`${fieldClass} w-full`}
+          >
+            {image.options.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+                {option.detail ? ` - ${option.detail}` : ''}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            disabled={done || adding}
+            onClick={() => void queue([image])}
+            className={`${ACTION_BUTTON} w-full`}
+          >
+            {done ? <CheckIcon size={14} /> : <DownloadIcon size={14} />}
+            {done ? 'Added' : 'Download'}
+          </button>
+        </div>
+      </article>
+    )
+  }
 
   return (
     <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
@@ -236,13 +307,13 @@ export function ImageDetectionPanel({ open, tab, onCountChange }: ImageDetection
           </div>
           <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5">
             <p aria-live="polite" className="text-[11px] font-semibold text-velo-muted">
-              {chosen.length} of {visible.length} selected
+              {chosen.length} of {visible.length + chosenAds.length} selected
             </p>
             <div className="flex gap-1.5">
               <button
                 type="button"
                 disabled={adding || allVisibleChosen}
-                onClick={() => setSelected(new Set(visible.map((image) => image.id)))}
+                onClick={() => setSelected(new Set([...chosenAds, ...visible].map((image) => image.id)))}
                 className={BULK_BUTTON}
               >
                 Select all
@@ -259,68 +330,11 @@ export function ImageDetectionPanel({ open, tab, onCountChange }: ImageDetection
         </div>
       ) : null}
 
-      {visible.map((image) => {
-        const done = added.has(image.id)
-        const ticked = selected.has(image.id)
-        return (
-          <article
-            key={image.id}
-            className={`rounded-lg border bg-velo-card px-3 py-2.5 ${ticked ? 'border-velo-accent/60' : 'border-velo-border'}`}
-          >
-            <div className="flex items-start gap-3">
-              <label className="app-no-drag relative flex shrink-0 cursor-pointer items-center pt-1 has-[:focus-visible]:rounded has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-velo-accent-hover">
-                <input
-                  type="checkbox"
-                  className="sr-only"
-                  aria-label={`Select ${image.name}`}
-                  checked={ticked}
-                  disabled={adding}
-                  onChange={() => toggle(image.id)}
-                />
-                <CheckMark checked={ticked} />
-              </label>
-              <div className="flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-md border border-velo-border bg-velo-surface text-velo-muted">
-                {image.previewUrl !== null ? (
-                  <img src={image.previewUrl} alt="" className="h-full w-full object-cover" />
-                ) : (
-                  <ImageIcon size={22} />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <h3 className="truncate text-[13px] font-semibold text-velo-text" title={image.name}>
-                  {image.name}
-                </h3>
-                <p className="mt-0.5 truncate text-[11px] text-velo-muted">{describe(image) || 'Size not known yet'}</p>
-              </div>
-            </div>
-            <div className="mt-2 flex flex-col gap-2">
-              <select
-                aria-label={`Quality for ${image.name}`}
-                value={optionFor(image)}
-                disabled={done || adding}
-                onChange={(event) => setChoices((current) => ({ ...current, [image.id]: event.target.value }))}
-                className={`${fieldClass} w-full`}
-              >
-                {image.options.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                    {option.detail ? ` - ${option.detail}` : ''}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                disabled={done || adding}
-                onClick={() => void queue([image])}
-                className={`${ACTION_BUTTON} w-full`}
-              >
-                {done ? <CheckIcon size={14} /> : <DownloadIcon size={14} />}
-                {done ? 'Added' : 'Download'}
-              </button>
-            </div>
-          </article>
-        )
-      })}
+      {visible.map(card)}
+
+      <AdSection count={ads.length}>
+        {ads.map(card)}
+      </AdSection>
 
       {scan !== null && scan.images.length === 0 && !scanning ? (
         <div className="rounded-xl border border-velo-border bg-velo-card px-5 py-8 text-center">
@@ -334,7 +348,7 @@ export function ImageDetectionPanel({ open, tab, onCountChange }: ImageDetection
         </div>
       ) : null}
 
-      {scan !== null && scan.images.length > 0 && visible.length === 0 ? (
+      {content.length > 0 && visible.length === 0 ? (
         <p className="text-[11px] leading-relaxed text-velo-muted">No pictures match this size. Choose “All sizes” to see them.</p>
       ) : null}
 

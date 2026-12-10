@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { formatBytes } from '../lib/format'
+import { announcePageAds, splitAds } from '../lib/ads'
 import {
   formatMediaDuration,
   formatMediaResolution
@@ -7,6 +8,7 @@ import {
 import { useMediaStore } from '../stores/mediaStore'
 import { useTabsStore } from '../stores/tabsStore'
 import { useUiStore } from '../stores/uiStore'
+import { AdSection } from './AdSection'
 import { AudioDetectionPanel } from './AudioDetectionPanel'
 import { ExtractorPanel } from './ExtractorPanel'
 import { ImageDetectionPanel } from './ImageDetectionPanel'
@@ -14,6 +16,7 @@ import { CloseIcon, FilmIcon, PopOutIcon, ShieldIcon } from './ui/Icons'
 import { Badge, IconButton } from './ui/primitives'
 import type { DetectionMode } from '@shared/detection'
 import type {
+  MediaCandidateSummary,
   MediaDetectionSource,
   MediaProtection
 } from '@shared/media'
@@ -137,7 +140,14 @@ export function DetectionView({ mode, open, onClose, onPopOut, fluid = false }: 
 
   const candidates = snapshot?.candidates ?? []
   const streamingActivities = snapshot?.streamingActivities ?? []
-  const detectionCount = candidates.length + streamingActivities.length
+  const { content, ads } = splitAds(candidates)
+  const detectionCount = content.length + streamingActivities.length
+
+  // Tell the person as soon as an ad shows up, even while the drawer is closed.
+  const adPage = snapshot ? `${snapshot.tabId}:${snapshot.generation}` : null
+  useEffect(() => {
+    if (adPage !== null) announcePageAds(adPage, ads.length)
+  }, [adPage, ads.length])
 
   const handleDownloadCandidate = async (candidateId: string): Promise<void> => {
     if (!activeTab || pendingDownloadId !== null) return
@@ -153,6 +163,87 @@ export function DetectionView({ mode, open, onClose, onPopOut, fluid = false }: 
     } finally {
       setPendingDownloadId(null)
     }
+  }
+
+  const card = (candidate: MediaCandidateSummary) => {
+    const isVideo = candidate.kind === 'video'
+    const isProtected = candidate.protection === 'drm-protected'
+    const canDownload =
+      !isProtected &&
+      (candidate.source === 'network' ||
+        (candidate.source === 'html5' &&
+          (candidate.mimeType?.startsWith('video/') ||
+            candidate.mimeType?.startsWith('audio/'))))
+
+    const title =
+      candidate.title ??
+      (isVideo ? 'Video' : candidate.kind === 'audio' ? 'Audio' : 'Media')
+
+    const resolution = formatMediaResolution(
+      candidate.kind,
+      candidate.width,
+      candidate.height
+    )
+
+    const details = [
+      candidate.mimeType ?? candidate.container?.toUpperCase() ?? null,
+      resolution,
+      candidate.durationSeconds !== null
+        ? formatMediaDuration(candidate.durationSeconds)
+        : null,
+      candidate.sizeBytes !== null ? formatBytes(candidate.sizeBytes) : null
+    ].filter((part): part is string => part !== null && part !== '')
+
+    return (
+      <article
+        key={candidate.id}
+        className="rounded-lg border border-velo-border bg-velo-card px-3 py-2.5"
+      >
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <h3 className="truncate text-[13px] font-semibold text-velo-text">
+              {title}
+            </h3>
+            <p className="mt-0.5 truncate text-[11px] text-velo-muted">
+              {SOURCE_LABELS[candidate.source]}
+              {details.length > 0 ? ` · ${details.join(' · ')}` : ''}
+            </p>
+          </div>
+          <Badge tone="accent">{candidate.kind.toUpperCase()}</Badge>
+        </div>
+
+        <div className="mt-2 flex items-center justify-between gap-2">
+          <Badge tone={protectionTone(candidate.protection)}>
+            {protectionLabel(candidate.protection)}
+          </Badge>
+
+          {canDownload ? (
+            <button
+              type="button"
+              disabled={pendingDownloadId !== null}
+              onClick={() => void handleDownloadCandidate(candidate.id)}
+              className="app-no-drag inline-flex h-8 items-center rounded-lg border border-velo-accent/50 bg-velo-accent/10 px-3 text-xs font-medium text-velo-text transition-colors hover:bg-velo-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {pendingDownloadId === candidate.id ? 'Adding...' : 'Download direct file'}
+            </button>
+          ) : null}
+        </div>
+
+        {isProtected ? (
+          <p className="mt-2 text-[11px] leading-relaxed text-velo-danger">
+            This protected stream is not available for downloading.
+          </p>
+        ) : !canDownload && candidate.isAd ? (
+          <p className="mt-2 text-[11px] leading-relaxed text-velo-muted">
+            This ad is streamed inside the player, so there is no separate file to download.
+          </p>
+        ) : !canDownload ? (
+          <p className="mt-2 text-[11px] leading-relaxed text-velo-muted">
+            Streaming manifest or browser-only video. Use "Scan this page again" above.
+          </p>
+        ) : null}
+      </article>
+    )
   }
 
   return (
@@ -272,82 +363,11 @@ export function DetectionView({ mode, open, onClose, onPopOut, fluid = false }: 
               </article>
             ))}
 
-            {candidates.map((candidate) => {
-              const isVideo = candidate.kind === 'video'
-              const isProtected = candidate.protection === 'drm-protected'
-              const canDownload =
-                !isProtected &&
-                (candidate.source === 'network' ||
-                  (candidate.source === 'html5' &&
-                    (candidate.mimeType?.startsWith('video/') ||
-                      candidate.mimeType?.startsWith('audio/'))))
+            {content.map(card)}
 
-              const title =
-                candidate.title ??
-                (isVideo ? 'Video' : candidate.kind === 'audio' ? 'Audio' : 'Media')
-
-              const resolution = formatMediaResolution(
-                candidate.kind,
-                candidate.width,
-                candidate.height
-              )
-
-              const details = [
-                candidate.mimeType ?? candidate.container?.toUpperCase() ?? null,
-                resolution,
-                candidate.durationSeconds !== null
-                  ? formatMediaDuration(candidate.durationSeconds)
-                  : null,
-                candidate.sizeBytes !== null ? formatBytes(candidate.sizeBytes) : null
-              ].filter((part): part is string => part !== null && part !== '')
-
-              return (
-                <article
-                  key={candidate.id}
-                  className="rounded-lg border border-velo-border bg-velo-card px-3 py-2.5"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h3 className="truncate text-[13px] font-semibold text-velo-text">
-                        {title}
-                      </h3>
-                      <p className="mt-0.5 truncate text-[11px] text-velo-muted">
-                        {SOURCE_LABELS[candidate.source]}
-                        {details.length > 0 ? ` · ${details.join(' · ')}` : ''}
-                      </p>
-                    </div>
-                    <Badge tone="accent">{candidate.kind.toUpperCase()}</Badge>
-                  </div>
-
-                  <div className="mt-2 flex items-center justify-between gap-2">
-                    <Badge tone={protectionTone(candidate.protection)}>
-                      {protectionLabel(candidate.protection)}
-                    </Badge>
-
-                    {canDownload ? (
-                      <button
-                        type="button"
-                        disabled={pendingDownloadId !== null}
-                        onClick={() => void handleDownloadCandidate(candidate.id)}
-                        className="app-no-drag inline-flex h-8 items-center rounded-lg border border-velo-accent/50 bg-velo-accent/10 px-3 text-xs font-medium text-velo-text transition-colors hover:bg-velo-accent/20 disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        {pendingDownloadId === candidate.id ? 'Adding...' : 'Download direct file'}
-                      </button>
-                    ) : null}
-                  </div>
-
-                  {isProtected ? (
-                    <p className="mt-2 text-[11px] leading-relaxed text-velo-danger">
-                      This protected stream is not available for downloading.
-                    </p>
-                  ) : !canDownload ? (
-                    <p className="mt-2 text-[11px] leading-relaxed text-velo-muted">
-                      Streaming manifest or browser-only video. Use "Scan this page again" above.
-                    </p>
-                  ) : null}
-                </article>
-              )
-            })}
+            <AdSection count={ads.length}>
+              {ads.map(card)}
+            </AdSection>
 
             <p className="px-1 text-[11px] leading-relaxed text-velo-muted">
               Direct downloads request only the file itself, without browser cookies, login access or DRM bypass.

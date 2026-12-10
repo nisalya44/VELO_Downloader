@@ -9,6 +9,8 @@ import { StartLaterField } from './StartLaterField'
 import { AlertIcon, DownloadIcon, SearchIcon } from './ui/Icons'
 import { Badge, fieldClass } from './ui/primitives'
 import { CheckOption } from './ui/CheckOption'
+import { AdSection } from './AdSection'
+import { announceAds, splitAds } from '../lib/ads'
 
 export type ExtractorSource =
   | { kind: 'tab'; tabId: string; hasPage: boolean }
@@ -119,9 +121,12 @@ export function ExtractorPanel({ source, autoScan }: { source: ExtractorSource; 
           : [await window.velo.extractor.probeUrl(link)]
       if (request !== latestCheck.current) return
       setResults(found)
-      setSelectedProbe(found[0]?.probeId ?? '')
-      setOptionId(found[0]?.options[0]?.id ?? '')
+      // An ad is never chosen for the person; they pick one themselves if they want it.
+      const first = splitAds(found).content[0]
+      setSelectedProbe(first?.probeId ?? '')
+      setOptionId(first?.options[0]?.id ?? '')
       setPhase('ready')
+      announceAds(splitAds(found).ads.length, 'video')
     } catch (caught) {
       if (request !== latestCheck.current) return
       setError(errorText(caught, 'This link could not be checked.'))
@@ -190,8 +195,9 @@ export function ExtractorPanel({ source, autoScan }: { source: ExtractorSource; 
       // The chosen result is used up; the others stay available for another download.
       const remaining = results.filter((entry) => entry.probeId !== view.probeId)
       setResults(remaining)
-      setSelectedProbe(remaining[0]?.probeId ?? '')
-      setOptionId(remaining[0]?.options[0]?.id ?? '')
+      const nextView = splitAds(remaining).content[0]
+      setSelectedProbe(nextView?.probeId ?? '')
+      setOptionId(nextView?.options[0]?.id ?? '')
       showNotice(
         queued(
           items.length === 1
@@ -218,6 +224,39 @@ export function ExtractorPanel({ source, autoScan }: { source: ExtractorSource; 
   const view = results.find((entry) => entry.probeId === selectedProbe) ?? null
   const selected = view?.options.find((option) => option.id === optionId) ?? null
   const pickedTracks = trackIds ?? view?.entries.map((entry) => entry.id) ?? []
+  const { content, ads } = splitAds(results)
+
+  const resultButton = (entry: ExtractorProbeView) => {
+    const active = entry.probeId === selectedProbe
+    return (
+      <button
+        key={entry.probeId}
+        type="button"
+        role="radio"
+        aria-checked={active}
+        disabled={busy}
+        onClick={() => choose(entry)}
+        className={`app-no-drag flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-50 ${
+          active ? 'border-velo-accent bg-velo-accent/10' : 'border-velo-border bg-velo-card hover:border-velo-accent/50'
+        }`}
+      >
+        <span className="min-w-0">
+          <span className="line-clamp-1 block text-xs font-medium text-velo-text">{entry.title}</span>
+          <span className="block truncate text-[11px] text-velo-muted">
+            {entry.kind === 'playlist'
+              ? `Playlist / Mix - ${entry.entryCount} videos${entry.totalCount !== undefined ? ` of ${entry.totalCount}` : ''}`
+              : ORIGIN_LABEL[entry.origin]}
+            {entry.site ? ` - ${entry.site}` : ''}
+          </span>
+        </span>
+        <span className="shrink-0 text-xs font-semibold text-velo-text">
+          {entry.kind === 'playlist'
+            ? `${entry.entryCount} videos`
+            : entry.durationSeconds !== null ? formatMediaDuration(entry.durationSeconds) : 'Length unknown'}
+        </span>
+      </button>
+    )
+  }
 
   return (
     <div className="space-y-3">
@@ -278,42 +317,26 @@ export function ExtractorPanel({ source, autoScan }: { source: ExtractorSource; 
         </p>
       ) : null}
 
-      {results.length > 1 ? (
+      {content.length > 1 || (content.length === 1 && ads.length > 0) ? (
         <div role="radiogroup" aria-label="Videos found" className="space-y-1.5">
-          <p className="text-[10px] tracking-wider text-velo-muted uppercase">{results.length} videos found - pick one</p>
-          {results.map((entry) => {
-            const active = entry.probeId === selectedProbe
-            return (
-              <button
-                key={entry.probeId}
-                type="button"
-                role="radio"
-                aria-checked={active}
-                disabled={busy}
-                onClick={() => choose(entry)}
-                className={`app-no-drag flex w-full items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors disabled:opacity-50 ${
-                  active ? 'border-velo-accent bg-velo-accent/10' : 'border-velo-border bg-velo-card hover:border-velo-accent/50'
-                }`}
-              >
-                <span className="min-w-0">
-                  <span className="line-clamp-1 block text-xs font-medium text-velo-text">{entry.title}</span>
-                  <span className="block truncate text-[11px] text-velo-muted">
-                    {entry.kind === 'playlist'
-                      ? `Playlist / Mix - ${entry.entryCount} videos${entry.totalCount !== undefined ? ` of ${entry.totalCount}` : ''}`
-                      : ORIGIN_LABEL[entry.origin]}
-                    {entry.site ? ` - ${entry.site}` : ''}
-                  </span>
-                </span>
-                <span className="shrink-0 text-xs font-semibold text-velo-text">
-                  {entry.kind === 'playlist'
-                    ? `${entry.entryCount} videos`
-                    : entry.durationSeconds !== null ? formatMediaDuration(entry.durationSeconds) : 'Length unknown'}
-                </span>
-              </button>
-            )
-          })}
+          <p className="text-[10px] tracking-wider text-velo-muted uppercase">
+            {content.length} video{content.length === 1 ? '' : 's'} found{content.length > 1 ? ' - pick one' : ''}
+          </p>
+          {content.map(resultButton)}
         </div>
       ) : null}
+
+      {ads.length > 0 && content.length === 0 ? (
+        <p className="text-[11px] leading-relaxed text-velo-muted">
+          Only ads were found so far. Press play on the video you want, wait for the ad to finish, then scan again.
+        </p>
+      ) : null}
+
+      <AdSection count={ads.length}>
+        <div role="radiogroup" aria-label="Ads found" className="space-y-1.5">
+          {ads.map(resultButton)}
+        </div>
+      </AdSection>
 
       {results.length > 0 && results.every((entry) => entry.origin === 'embedded') ? (
         <p className="text-[11px] leading-relaxed text-velo-muted">

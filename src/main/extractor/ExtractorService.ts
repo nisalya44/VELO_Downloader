@@ -434,8 +434,8 @@ export class ExtractorService {
             try {
               direct = await this.probeDirect(candidate, {
                 signal: options.signal,
-                titleHint: audio && severalFiles ? null : options.titleHint ?? null,
-                durationHint: audio ? candidate.durationSeconds ?? null : options.durationHint ?? null,
+                titleHint: candidate.isAd || (audio && severalFiles) ? null : options.titleHint ?? null,
+                durationHint: audio || candidate.isAd ? candidate.durationSeconds ?? null : options.durationHint ?? null,
                 mode: options.mode
               })
               if (audio) directIds.add(direct.probeId)
@@ -453,8 +453,8 @@ export class ExtractorService {
                 referer: candidate.referer,
                 origin: candidate.origin ?? 'link',
                 playlist: candidate.playlist === true,
-                titleHint: options.titleHint ?? null,
-                durationHint: audio && severalFiles ? candidate.durationSeconds ?? null : options.durationHint ?? null
+                titleHint: candidate.isAd ? null : options.titleHint ?? null,
+                durationHint: candidate.isAd || (audio && severalFiles) ? candidate.durationSeconds ?? null : options.durationHint ?? null
               })
               if (audio) views[index] = this.keepAudioOnly(views[index] as ExtractorProbeView)
             } catch (engineError) {
@@ -462,8 +462,9 @@ export class ExtractorService {
               throw directFailure ?? engineError
             }
           }
+          if (candidate.isAd) views[index] = { ...(views[index] as ExtractorProbeView), isAd: true }
           const view = views[index]
-          if (view && options.pageCaptions && (view.origin === 'detected' || view.origin === 'page')) {
+          if (view && !view.isAd && options.pageCaptions && (view.origin === 'detected' || view.origin === 'page')) {
             views[index] = this.addPageCaptions(view, options.pageCaptions)
           }
           console.log(`[velo-extractor] ok (${candidate.origin ?? 'link'}): ${candidate.url.split('?')[0]} -> ${views[index]?.title} ${views[index]?.durationSeconds ?? '?'}s`)
@@ -487,7 +488,7 @@ export class ExtractorService {
       if (directIds.has(view.probeId)) return true
       // On an ordinary site the page "playlist" is only those same files again.
       if (directIds.size > 0 && view.origin === 'page' && view.kind === 'playlist' && view.site === 'Generic') return false
-      const key = `${view.kind}|${view.title}|${view.durationSeconds ?? ''}`
+      const key = `${view.isAd === true}|${view.kind}|${view.title}|${view.durationSeconds ?? ''}`
       if (taken.has(key)) return false
       taken.add(key)
       return true
@@ -497,11 +498,11 @@ export class ExtractorService {
       throw best ?? new Error('Open a web page in this tab first.')
     }
 
-    // Longest first, so the full movie comes before a trailer. Unknown lengths go last;
+    // Ads after everything else. Otherwise longest first, so the full movie comes before a trailer. Unknown lengths go last;
     // ties keep the order the candidates were given in.
     return found
       .map((view, index) => ({ view, index }))
-      .sort((a, b) => (b.view.durationSeconds ?? -1) - (a.view.durationSeconds ?? -1) || a.index - b.index)
+      .sort((a, b) => Number(a.view.isAd === true) - Number(b.view.isAd === true) || (b.view.durationSeconds ?? -1) - (a.view.durationSeconds ?? -1) || a.index - b.index)
       .map(({ view }) => view)
   }
 

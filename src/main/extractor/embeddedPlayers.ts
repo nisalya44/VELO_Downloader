@@ -17,6 +17,8 @@ export interface ProbeCandidate {
   origin?: ProbeOrigin
   /** Length the page's own player reported for this exact file. */
   durationSeconds?: number | null
+  /** This address looks like an advertisement. */
+  isAd?: boolean
   /** Read the whole playlist or Mix this address belongs to. */
   playlist?: boolean
 }
@@ -27,9 +29,12 @@ export interface DetectedMediaInput {
   source: string
   container: string | null
   durationSeconds: number | null
+  isAd?: boolean
 }
 
 const MAX_DETECTED = 3
+/** Ads have their own small allowance, so they never take a real video's place. */
+const MAX_AD_DETECTED = 3
 
 /**
  * Turns the media the browser saw while the page played (HLS/DASH manifests and direct files)
@@ -42,6 +47,8 @@ export function detectedMediaCandidates(items: readonly DetectedMediaInput[], pa
     item.source === 'hls' || item.source === 'dash' ? 0 : (item.durationSeconds ?? 0) > 0 ? 1 : 2
   const seen = new Set<string>()
   const result: ProbeCandidate[] = []
+  let real = 0
+  let ads = 0
   const ordered = [...items].sort((a, b) => rank(a) - rank(b) || (b.durationSeconds ?? 0) - (a.durationSeconds ?? 0))
   for (const item of ordered) {
     const parsed = parse(item.url)
@@ -50,8 +57,16 @@ export function detectedMediaCandidates(items: readonly DetectedMediaInput[], pa
     const url = parsed.toString()
     if (seen.has(url)) continue
     seen.add(url)
-    result.push({ url, referer, origin: 'detected' })
-    if (result.length >= MAX_DETECTED) break
+    if (item.isAd) {
+      if (ads >= MAX_AD_DETECTED) continue
+      ads += 1
+      // The ad's own length: the page player's length belongs to the real video.
+      result.push({ url, referer, origin: 'detected', isAd: true, durationSeconds: item.durationSeconds })
+    } else {
+      if (real >= MAX_DETECTED) continue
+      real += 1
+      result.push({ url, referer, origin: 'detected' })
+    }
   }
   return result
 }
@@ -68,14 +83,15 @@ export function audioMediaCandidates(items: readonly DetectedMediaInput[], pageU
     item.kind === 'audio' ? 0 : item.source === 'hls' || item.source === 'dash' ? 1 : 2
   const seen = new Set<string>()
   const result: ProbeCandidate[] = []
-  for (const item of [...items].sort((a, b) => rank(a) - rank(b))) {
+  const ordered = [...items].sort((a, b) => Number(a.isAd === true) - Number(b.isAd === true) || rank(a) - rank(b))
+  for (const item of ordered) {
     const parsed = parse(item.url)
     if (parsed === null) continue
     parsed.hash = ''
     const url = parsed.toString()
     if (seen.has(url)) continue
     seen.add(url)
-    result.push({ url, referer, origin: 'detected', durationSeconds: item.durationSeconds })
+    result.push({ url, referer, origin: 'detected', durationSeconds: item.durationSeconds, ...(item.isAd ? { isAd: true } : {}) })
     if (result.length >= MAX_AUDIO_DETECTED) break
   }
   return result

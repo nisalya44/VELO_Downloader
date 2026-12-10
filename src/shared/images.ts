@@ -27,6 +27,8 @@ export interface ImageItemView {
   previewUrl: string | null
   /** Best quality first. */
   options: ImageQualityOption[]
+  /** Set when this looks like an advertisement. Ads are listed apart. */
+  isAd?: boolean
 }
 
 export interface ImageScanView {

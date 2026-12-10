@@ -1,3 +1,10 @@
+# VELO - Ad detection (extract over your project folder, choose Replace)
+
+Videos, audio and pictures that look like advertising are listed apart under "Ads detected", and a notice says so in the bottom bar. Ads are never picked automatically or included by "Select all". Detection uses known ad servers, ad words in the file address, page boxes labelled as ads, and banner pictures linking to another site. It is a best guess: ads served from a site's own addresses with no label are not recognised. YouTube's in-video ads are recognised from the player itself and listed under Ads; they are streamed, so they cannot be downloaded.
+New: src/main/detection/adDetection.ts, AdSection.tsx, lib/ads.ts, tests/adDetection.test.ts.
+
+---
+
 # VELO - Delete unfinished (extract over your project folder, choose Replace)
 
 Downloads tab: new "Delete unfinished" button next to "Delete all". It removes running, waiting, paused, failed and cancelled downloads (and their partial files) and never touches completed downloads. Pause all, Continue all and Restart all already leave completed downloads alone. Changed: DownloadsPage.tsx, bulkActions.ts, shared downloads and schemas, bulk test.

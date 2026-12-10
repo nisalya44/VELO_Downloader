@@ -1,5 +1,6 @@
 import { PAGE_CAPTION_SCRIPT, parsePageCaptions, type PageCaption } from '../extractor/captions.ts'
 import { HTML5_MEDIA_ISOLATED_WORLD_ID } from '../media/html5MediaInspection.ts'
+import { isYouTubePage } from '../detection/adDetection.ts'
 import { PAGE_IMAGE_SCRIPT, PAGE_IMAGES_ISOLATED_WORLD_ID } from '../images/pageImages.ts'
 import { randomUUID } from 'node:crypto'
 import { app, WebContentsView, type Input, type Session, type WebContents } from 'electron'
@@ -697,6 +698,11 @@ export class TabManager {
     )
 
     contents.on('media-started-playing', inspectMedia)
+    // YouTube swaps between ads and the video without any play or pause event, so look regularly.
+    const adWatch = setInterval(() => {
+      if (live() && !contents.isDestroyed() && isYouTubePage(contents.getURL())) inspectMedia()
+    }, 2000)
+    contents.once('destroyed', () => clearInterval(adWatch))
     contents.on('media-paused', inspectMedia)
     contents.on('did-navigate', (_event, url) =>
       change(() => {

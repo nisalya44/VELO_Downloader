@@ -55,6 +55,7 @@ interface ScannedImage {
   name: string
   variants: SizedVariant[]
   preview: string | null
+  isAd?: boolean
 }
 
 interface Scan {
@@ -104,7 +105,8 @@ export class ImageService {
 
   async scan(pageUrl: string, raw: unknown, signal?: AbortSignal, pageTitle?: string | null): Promise<ImageScanView> {
     const maxImages = this.options.maxImages ?? 80
-    const parsed = parsePageImages(raw, maxImages + 1)
+    // Real pictures take the list's places first; ads fill what is left.
+    const parsed = parsePageImages(raw, undefined, pageUrl).sort((a, b) => Number(a.isAd === true) - Number(b.isAd === true))
     const truncated = parsed.length > maxImages
     const candidates = parsed.slice(0, maxImages)
 
@@ -129,7 +131,7 @@ export class ImageService {
     }
     const ordered = found
       .map((entry, position) => ({ entry, position }))
-      .sort((a, b) => area(b.entry) - area(a.entry) || a.position - b.position)
+      .sort((a, b) => Number(a.entry.isAd === true) - Number(b.entry.isAd === true) || area(b.entry) - area(a.entry) || a.position - b.position)
       .map(({ entry }, position) => ({ ...entry, id: `img-${position}` }))
 
     const id = (this.options.createId ?? randomUUID)()
@@ -303,7 +305,8 @@ export class ImageService {
       id: `img-${position}`,
       name: imageBaseName(candidate, position),
       variants: ordered,
-      preview: preview.preview
+      preview: preview.preview,
+      ...(candidate.isAd ? { isAd: true } : {})
     }
   }
 
@@ -359,7 +362,8 @@ export class ImageService {
       format: best.extension?.toUpperCase() ?? null,
       sizeBytes: best.sizeBytes,
       previewUrl: image.preview,
-      options
+      options,
+      ...(image.isAd ? { isAd: true } : {})
     }
   }
 }

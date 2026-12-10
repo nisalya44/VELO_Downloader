@@ -7,6 +7,7 @@ import type {
   MediaKind,
   MediaProtection
 } from '../../shared/media'
+import { isAdUrl } from '../detection/adDetection.ts'
 
 const MAX_SOURCE_URL_LENGTH = 16_384
 const MAX_CAPTION_FILES_PER_TAB = 40
@@ -70,6 +71,10 @@ export interface MediaCandidateInput {
   durationSeconds?: number | null
   sizeBytes?: number | null
   protection?: MediaProtection
+  /** The page shows this inside a box it labels as ad space. */
+  adContext?: boolean
+  /** The player says an ad is running right now. */
+  adPlaying?: boolean
   /** Internal Electron processId:routingId identity. */
   frameId?: string | null
 }
@@ -276,10 +281,28 @@ export class MediaDetectionCoordinator {
 
     const mediaUrl = normalizeMediaUrl(input.url)
 
+    // A player fed through a blob address can swap between ads and the real video, so a
+    // label around it proves nothing. Only a file with its own address is marked by its box.
+    const isBlob = mediaUrl.startsWith('blob:')
+    const isAd = isAdUrl(mediaUrl) || input.adPlaying === true || (input.adContext === true && !isBlob)
+
+    // If the ad was seen a moment before the player announced it, drop that unmarked entry.
+    if (input.adPlaying === true) {
+      for (const [id, { summary, sourceUrl }] of state.candidates) {
+        if (sourceUrl === mediaUrl && !summary.isAd && summary.durationSeconds === details.durationSeconds) {
+          state.candidates.delete(id)
+          state.revision += 1
+        }
+      }
+    }
+
+    // One player can stream an ad and then the real video through the same blob address,
+    // so those stay two separate entries.
     const existing = [...state.candidates.values()].find(
-      ({ sourceUrl, frameId: existingFrameId }) =>
+      ({ summary, sourceUrl, frameId: existingFrameId }) =>
         sourceUrl === mediaUrl &&
-        existingFrameId === frameId
+        existingFrameId === frameId &&
+        (!isBlob || (summary.isAd === true) === isAd)
     )
 
     if (existing) {
@@ -303,10 +326,12 @@ export class MediaDetectionCoordinator {
         protection:
           previous.protection === 'drm-protected'
             ? previous.protection
-            : details.protection
+            : details.protection,
+        ...(isAd ? { isAd: true } : {})
       }
 
       const changed =
+        previous.isAd !== merged.isAd ||
         previous.kind !== merged.kind ||
         previous.source !== merged.source ||
         previous.title !== merged.title ||
@@ -345,6 +370,7 @@ export class MediaDetectionCoordinator {
       id,
       tabId,
       ...details,
+      ...(isAd ? { isAd: true } : {}),
       detectedAt
     }
 
@@ -510,6 +536,7 @@ export class MediaDetectionCoordinator {
     container: string | null
     durationSeconds: number | null
     kind: MediaKind
+    isAd?: boolean
   }> {
     const state = this.activeState(tabId)
     if (!state) return []
@@ -523,7 +550,8 @@ export class MediaDetectionCoordinator {
         source: summary.source,
         container: summary.container,
         durationSeconds: summary.durationSeconds,
-        kind: summary.kind
+        kind: summary.kind,
+        ...(summary.isAd ? { isAd: true } : {})
       })
     }
     return found
@@ -551,6 +579,7 @@ export class MediaDetectionCoordinator {
     if (!state) return null
     let longest: number | null = null
     for (const { summary } of state.candidates.values()) {
+      if (summary.isAd) continue
       const seconds = summary.durationSeconds
       if (typeof seconds === 'number' && Number.isFinite(seconds) && seconds > 0 && (longest === null || seconds > longest)) {
         longest = seconds

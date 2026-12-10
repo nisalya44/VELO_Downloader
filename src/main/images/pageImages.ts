@@ -5,6 +5,8 @@
  * changes nothing. Its result is untrusted input and is validated by parsePageImages().
  */
 
+import { AD_CONTEXT_SCRIPT, isAdUrl, isBannerAd } from '../detection/adDetection.ts'
+
 export const PAGE_IMAGES_ISOLATED_WORLD_ID = 101
 export const MAX_PAGE_IMAGES = 300
 
@@ -49,7 +51,8 @@ export const PAGE_IMAGE_SCRIPT = String.raw`
     return found
   }
 
-  const add = (url, width, height, alt, source, variants) => {
+${AD_CONTEXT_SCRIPT}
+  const add = (url, width, height, alt, source, variants, ad, link) => {
     if (url === '') return
     let item = items.get(url)
     if (!item) {
@@ -61,6 +64,8 @@ export const PAGE_IMAGE_SCRIPT = String.raw`
       if (item.height === null) item.height = size(height)
       if (item.alt === '' && typeof alt === 'string') item.alt = alt.slice(0, 200)
     }
+    if (ad) item.ad = true
+    if (link && !item.link) item.link = link
     for (const variant of variants || []) {
       if (variant.url === url || item.variants.length >= 12) continue
       if (item.variants.some((existing) => existing.url === variant.url)) continue
@@ -93,11 +98,12 @@ export const PAGE_IMAGE_SCRIPT = String.raw`
       const target = absolute(link.getAttribute('href'))
       if (target !== '') variants.push({ url: target, width: null, height: null, density: null, full: true })
     }
-    add(url, naturalWidth, naturalHeight, image.alt || image.title || '', 'img', variants)
+    const href = link ? absolute(link.getAttribute('href')) : ''
+    add(url, naturalWidth, naturalHeight, image.alt || image.title || '', 'img', variants, inAdBox(image), href)
   }
 
   for (const video of Array.from(document.querySelectorAll('video[poster]'))) {
-    add(absolute(video.getAttribute('poster')), video.videoWidth, video.videoHeight, video.title || '', 'poster', [])
+    add(absolute(video.getAttribute('poster')), video.videoWidth, video.videoHeight, video.title || '', 'poster', [], inAdBox(video), '')
   }
 
   for (const meta of Array.from(document.querySelectorAll('meta[property="og:image"], meta[name="twitter:image"], meta[property="og:image:url"]'))) {
@@ -123,7 +129,7 @@ export const PAGE_IMAGE_SCRIPT = String.raw`
     const pattern = /url\((['"]?)(.*?)\1\)/g
     let match
     while ((match = pattern.exec(background)) !== null) {
-      add(absolute(match[2]), null, null, '', 'css', [])
+      add(absolute(match[2]), null, null, '', 'css', [], inAdBox(element), '')
     }
   }
 
@@ -148,6 +154,7 @@ export interface PageImage {
   alt: string
   source: 'img' | 'poster' | 'meta' | 'css'
   variants: PageImageVariant[]
+  isAd?: boolean
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -176,7 +183,7 @@ function dimension(value: unknown): number | null {
 const TRACKING = /(?:^|[/._-])(?:pixel|beacon|tracking|spacer|blank|1x1)(?:[/._-]|$)/i
 
 /** Validates the page script's answer. Bad entries are dropped, never trusted. */
-export function parsePageImages(raw: unknown, limit = MAX_PAGE_IMAGES): PageImage[] {
+export function parsePageImages(raw: unknown, limit = MAX_PAGE_IMAGES, pageUrl = ''): PageImage[] {
   if (!Array.isArray(raw)) return []
   const images: PageImage[] = []
   const seen = new Set<string>()
@@ -212,7 +219,14 @@ export function parsePageImages(raw: unknown, limit = MAX_PAGE_IMAGES): PageImag
       }
     }
     const source = item.source === 'poster' || item.source === 'meta' || item.source === 'css' ? item.source : 'img'
+    const link = safeImageUrl(item.link)
+    const isAd =
+      item.ad === true ||
+      isAdUrl(url) ||
+      (link !== null && isAdUrl(link)) ||
+      isBannerAd(dimension(item.width), dimension(item.height), link, pageUrl)
     images.push({
+      ...(isAd ? { isAd: true } : {}),
       url,
       width: dimension(item.width),
       height: dimension(item.height),

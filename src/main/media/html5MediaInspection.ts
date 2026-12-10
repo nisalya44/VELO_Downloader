@@ -1,4 +1,5 @@
 import type { MediaCandidateInput } from './MediaDetectionCoordinator'
+import { AD_CONTEXT_SCRIPT } from '../detection/adDetection.ts'
 
 export const HTML5_MEDIA_ISOLATED_WORLD_ID = 100
 
@@ -21,7 +22,7 @@ export const HTML5_MEDIA_INSPECTION_SCRIPT = String.raw`
   const elementCount = Math.min(elements.length, MAX_ELEMENTS)
   const seen = new Set()
   const results = []
-
+${AD_CONTEXT_SCRIPT}
   for (let index = 0; index < elementCount; index++) {
     const element = elements[index]
 
@@ -83,7 +84,12 @@ export const HTML5_MEDIA_INSPECTION_SCRIPT = String.raw`
         ? element.videoHeight
         : null
 
-    const title =
+    // YouTube marks its player with these classes while an in-video ad is running.
+    const adPlaying =
+      typeof element.closest === 'function' &&
+      element.closest('.ad-showing, .ad-interrupting') !== null
+
+    const title = adPlaying ? 'Ad playing in this video' :
       element.getAttribute('title') ||
       element.getAttribute('aria-label') ||
       document.title ||
@@ -98,7 +104,9 @@ export const HTML5_MEDIA_INSPECTION_SCRIPT = String.raw`
       mimeType,
       width,
       height,
-      durationSeconds
+      durationSeconds,
+      ...(inAdBox(element) ? { adContext: true } : {}),
+      ...(adPlaying ? { adPlaying: true } : {})
     })
   }
 
@@ -192,7 +200,9 @@ export function parseHtml5MediaInspectionResult(
       height: kind === 'video' ? validDimension(record.height) : null,
       durationSeconds: validDuration(record.durationSeconds),
       sizeBytes: null,
-      protection: 'unknown'
+      protection: 'unknown',
+      ...(record.adContext === true ? { adContext: true } : {}),
+      ...(record.adPlaying === true ? { adPlaying: true } : {})
     })
   }
 

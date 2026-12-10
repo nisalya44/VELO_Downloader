@@ -30,6 +30,8 @@ export interface MediaCandidateSummary {
   sizeBytes: number | null
   protection: MediaProtection
   detectedAt: number
+  /** Set when this looks like an advertisement. */
+  isAd?: boolean
 }
 
 export interface EmbeddedStreamingActivitySummary {

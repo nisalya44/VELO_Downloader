@@ -62,6 +62,8 @@ export interface ExtractorProbeView {
   thumbnails: ExtractorThumbnailOption[]
   /** The tracks of a playlist, so each can be picked. Empty for a single video. */
   entries: ExtractorPlaylistEntry[]
+  /** Set when this looks like an advertisement. Ads are listed apart. */
+  isAd?: boolean
 }
 
 export interface ExtractorStatus {
