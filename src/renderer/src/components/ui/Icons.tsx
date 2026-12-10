@@ -156,6 +156,12 @@ export const ClockIcon = createIcon(
     <path d="M12 7v5l3 2" />
   </>
 )
+export const MutedIcon = createIcon(
+  <>
+    <path d="M11 5 6 9H3v6h3l5 4z" />
+    <path d="m16 9 5 6M21 9l-5 6" />
+  </>
+)
 export const CheckIcon = createIcon(<path d="m5 12 5 5 9-10" />)
 export const ShieldIcon = createIcon(<path d="M12 3 5 6v6c0 4.5 3 8 7 9 4-1 7-4.5 7-9V6z" />)
 export const LockIcon = createIcon(

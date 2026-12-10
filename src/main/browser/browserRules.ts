@@ -92,3 +92,21 @@ export class PopupThrottle {
     return true
   }
 }
+
+/** Tab order after pinning or unpinning: pinned tabs come first, otherwise the order is kept. */
+export function pinnedFirst<T extends { pinned: boolean }>(tabs: readonly T[]): T[] {
+  return [...tabs.filter((tab) => tab.pinned), ...tabs.filter((tab) => !tab.pinned)]
+}
+
+/** Which tabs "close other tabs" or "close tabs to the right" would close. Pinned tabs stay open. */
+export function tabsToClose(
+  tabs: ReadonlyArray<{ id: string; pinned: boolean }>,
+  targetId: string,
+  which: 'others' | 'right'
+): string[] {
+  const index = tabs.findIndex((tab) => tab.id === targetId)
+  if (index === -1) return []
+  return tabs
+    .filter((tab, position) => !tab.pinned && tab.id !== targetId && (which === 'others' || position > index))
+    .map((tab) => tab.id)
+}

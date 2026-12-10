@@ -12,7 +12,9 @@ import {
   PopupThrottle,
   isAllowedFrameNavigation,
   nextActiveAfterClose,
-  shouldOpenPopupAsTab
+  pinnedFirst,
+  shouldOpenPopupAsTab,
+  tabsToClose
 } from './browserRules'
 import { getRendererCrashTransition } from './rendererCrash'
 import { PopupSink } from './PopupSink'
@@ -61,6 +63,7 @@ interface TabRecord {
   faviconUrl: string | null
   loading: boolean
   crashed: boolean
+  pinned: boolean
   /** Prevents repeated external authentication dialogs for one tab. */
   externalAuthPending: boolean
   externalAuthThrottle: PopupThrottle
@@ -88,6 +91,8 @@ export class TabManager {
   private readonly unsubscribeLayout: () => void
   private activeId: string
   private fullscreenTabId: string | null = null
+  /** Host names muted from the tab menu, until VELO closes. */
+  private readonly mutedSites = new Set<string>()
   private emitQueued = false
   private disposed = false
   private lastNoticeAt = 0
@@ -185,7 +190,7 @@ export class TabManager {
     return null
   }
 
-  newTab(input?: string, options: { activate?: boolean } = {}): string | null {
+  newTab(input?: string, options: { activate?: boolean; after?: string } = {}): string | null {
     if (this.disposed) return null
     if (this.tabs.size >= MAX_TABS) {
       this.notice(`Tab limit reached (${MAX_TABS}). Close a tab to open a new one.`)
@@ -193,6 +198,7 @@ export class TabManager {
     }
     const record = this.createRecord()
     this.tabs.set(record.id, record)
+    if (options.after !== undefined) this.moveAfter(record, options.after)
     if (options.activate !== false) this.activeId = record.id
     if (input !== undefined && input.trim() !== '') this.navigate(input, record.id)
     this.applyLayout()
@@ -230,6 +236,112 @@ export class TabManager {
       this.activeId = next
     }
     this.applyLayout()
+    this.scheduleEmit()
+  }
+
+  /** What the right-click menu of a tab needs to know. Null when the tab is gone. */
+  getTabMenuState(id: string): {
+    pinned: boolean
+    muted: boolean
+    canReload: boolean
+    canMute: boolean
+    canAdd: boolean
+    canCloseOthers: boolean
+    canCloseRight: boolean
+  } | null {
+    const record = this.tabs.get(id)
+    if (this.disposed || !record) return null
+    const order = [...this.tabs.values()]
+    return {
+      pinned: record.pinned,
+      muted: this.isMuted(record),
+      canReload: record.view !== null,
+      canMute: this.siteOf(record) !== null,
+      canAdd: this.tabs.size < MAX_TABS,
+      canCloseOthers: tabsToClose(order, id, 'others').length > 0,
+      canCloseRight: tabsToClose(order, id, 'right').length > 0
+    }
+  }
+
+  newTabToTheRight(id: string): void {
+    if (this.tabs.has(id)) this.newTab(undefined, { after: id })
+  }
+
+  duplicateTab(id: string): void {
+    const source = this.tabs.get(id)
+    if (source) this.newTab(source.url === '' ? undefined : source.url, { after: id })
+  }
+
+  reloadTab(id: string): void {
+    const record = this.tabs.get(id)
+    const view = record?.view
+    if (this.disposed || !record || !view || view.webContents.isDestroyed()) return
+    record.crashed = false
+    view.webContents.reload()
+    this.scheduleEmit()
+  }
+
+  togglePinned(id: string): void {
+    const record = this.tabs.get(id)
+    if (this.disposed || !record) return
+    record.pinned = !record.pinned
+    this.reorder(pinnedFirst([...this.tabs.values()]))
+  }
+
+  /** Mutes or unmutes every tab showing the same website as this one. */
+  toggleSiteMuted(id: string): void {
+    const record = this.tabs.get(id)
+    const site = record ? this.siteOf(record) : null
+    if (this.disposed || site === null) return
+    if (!this.mutedSites.delete(site)) this.mutedSites.add(site)
+    for (const tab of this.tabs.values()) this.applyMute(tab)
+    this.scheduleEmit()
+  }
+
+  closeOtherTabs(id: string): void {
+    const closing = tabsToClose([...this.tabs.values()], id, 'others')
+    this.activateTab(id)
+    for (const other of closing) this.closeTab(other)
+  }
+
+  closeTabsToTheRight(id: string): void {
+    const closing = tabsToClose([...this.tabs.values()], id, 'right')
+    if (closing.includes(this.activeId)) this.activateTab(id)
+    for (const other of closing) this.closeTab(other)
+  }
+
+  private siteOf(record: TabRecord): string | null {
+    try {
+      return new URL(record.url).hostname || null
+    } catch {
+      return null
+    }
+  }
+
+  private isMuted(record: TabRecord): boolean {
+    const site = this.siteOf(record)
+    return site !== null && this.mutedSites.has(site)
+  }
+
+  private applyMute(record: TabRecord): void {
+    const view = record.view
+    if (view !== null && !view.webContents.isDestroyed()) view.webContents.setAudioMuted(this.isMuted(record))
+  }
+
+  /** Puts a tab right after another one, but never in among the pinned tabs. */
+  private moveAfter(record: TabRecord, afterId: string): void {
+    const order = [...this.tabs.values()].filter((tab) => tab !== record)
+    const index = order.findIndex((tab) => tab.id === afterId)
+    if (index === -1) return
+    const pinnedCount = order.filter((tab) => tab.pinned).length
+    order.splice(Math.max(index + 1, pinnedCount), 0, record)
+    this.reorder(order)
+  }
+
+  /** The map's insertion order is the order of the tab strip. */
+  private reorder(order: readonly TabRecord[]): void {
+    this.tabs.clear()
+    for (const tab of order) this.tabs.set(tab.id, tab)
     this.scheduleEmit()
   }
 
@@ -472,6 +584,7 @@ export class TabManager {
       faviconUrl: null,
       loading: false,
       crashed: false,
+      pinned: false,
       externalAuthPending: false,
       externalAuthThrottle: new PopupThrottle(),
       popupThrottle: new PopupThrottle()
@@ -489,7 +602,9 @@ export class TabManager {
       loading: record.loading,
       canGoBack: contents?.navigationHistory.canGoBack() ?? false,
       canGoForward: contents?.navigationHistory.canGoForward() ?? false,
-      crashed: record.crashed
+      crashed: record.crashed,
+      pinned: record.pinned,
+      muted: this.isMuted(record)
     }
   }
 
@@ -621,6 +736,7 @@ export class TabManager {
         record.url = url
         record.crashed = false
         record.faviconUrl = null
+        this.applyMute(record)
         this.onPageVisited?.(url)
       })
     )

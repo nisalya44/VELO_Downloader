@@ -6,7 +6,9 @@ import {
   isAllowedFrameNavigation,
   isSameSite,
   nextActiveAfterClose,
-  shouldOpenPopupAsTab
+  pinnedFirst,
+  shouldOpenPopupAsTab,
+  tabsToClose
   // @ts-ignore -- Node's built-in TypeScript loader needs the explicit .ts extension
 } from './browserRules.ts'
 
@@ -74,4 +76,19 @@ test('shouldOpenPopupAsTab only allows same-site pop-ups', () => {
   assert.equal(shouldOpenPopupAsTab('https://www.banggood.com/x', page), false)
   assert.equal(shouldOpenPopupAsTab('https://undefined/abc', page), false)
   assert.equal(shouldOpenPopupAsTab('javascript:alert(1)', page), false)
+})
+
+test('tab menu: pinned tabs move first and are not closed in bulk', () => {
+  const tabs = [
+    { id: 'a', pinned: false },
+    { id: 'b', pinned: true },
+    { id: 'c', pinned: false },
+    { id: 'd', pinned: false }
+  ]
+  const ordered = pinnedFirst(tabs)
+  assert.deepEqual(ordered.map((tab: { id: string }) => tab.id), ['b', 'a', 'c', 'd'])
+  assert.deepEqual(tabsToClose(ordered, 'c', 'others'), ['a', 'd'])
+  assert.deepEqual(tabsToClose(ordered, 'a', 'right'), ['c', 'd'])
+  assert.deepEqual(tabsToClose(ordered, 'd', 'right'), [])
+  assert.deepEqual(tabsToClose(ordered, 'missing', 'others'), [])
 })

@@ -4,6 +4,7 @@ import type { MediaDetectionSnapshot } from '@shared/media'
 import { IpcChannels } from '@shared/ipc-channels'
 import { addressInputSchema, newTabInputSchema, tabIdSchema } from '@shared/schemas'
 import type { TabManager } from '../browser/TabManager'
+import { showTabMenu } from '../browser/tabMenu'
 import type { AppWindow } from '../window/AppWindow'
 
 /**
@@ -50,6 +51,12 @@ export function registerBrowserHandlers(appWindow: AppWindow, tabs: TabManager):
     if (!isTrusted(event)) return
     const parsed = tabIdSchema.safeParse(payload)
     if (parsed.success) tabs.activateTab(parsed.data)
+  })
+
+  ipcMain.on(IpcChannels.browserTabMenu, (event, payload: unknown) => {
+    if (!isTrusted(event)) return
+    const parsed = tabIdSchema.safeParse(payload)
+    if (parsed.success) showTabMenu(tabs, parsed.data)
   })
 
   ipcMain.on(IpcChannels.browserNavigate, (event, payload: unknown) => {

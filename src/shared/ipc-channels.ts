@@ -9,6 +9,7 @@ export const IpcChannels = {
   browserNewTab: 'browser:new-tab',
   browserCloseTab: 'browser:close-tab',
   browserActivateTab: 'browser:activate-tab',
+  browserTabMenu: 'browser:tab-menu',
   browserNavigate: 'browser:navigate',
   browserGoBack: 'browser:go-back',
   browserGoForward: 'browser:go-forward',
