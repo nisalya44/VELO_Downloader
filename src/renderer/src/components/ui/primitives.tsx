@@ -14,7 +14,7 @@ interface IconButtonProps {
 }
 
 export function IconButton({ label, onClick, disabled = false, active = false, className = '', children }: IconButtonProps) {
-  const state = active ? 'bg-velo-card text-velo-text' : 'text-velo-muted'
+  const state = active ? 'bg-velo-accent/20 text-velo-accent-hover' : 'text-velo-muted'
   return (
     <button
       type="button"

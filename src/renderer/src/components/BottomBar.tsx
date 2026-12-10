@@ -26,7 +26,7 @@ export function BottomBar() {
   }, [items])
 
   return (
-    <footer className="grid h-14 shrink-0 grid-cols-[1fr_auto_1fr] items-center border-t border-velo-border bg-velo-bg px-4">
+    <footer className="grid h-12 shrink-0 grid-cols-[1fr_auto_1fr] items-center px-4">
       <div className="flex min-w-0 items-center gap-2 text-xs text-velo-muted">
         {notice ? (
           <Notice />
@@ -45,9 +45,9 @@ export function BottomBar() {
         aria-pressed={detectionOpen}
         title="Detect downloadable media on this page"
         onClick={toggleDetection}
-        className="app-no-drag inline-flex h-10 items-center gap-2.5 rounded-full bg-velo-accent px-6 text-sm font-semibold text-velo-bg shadow-[0_0_28px_-8px_var(--color-velo-accent)] transition-all duration-200 hover:-translate-y-px hover:bg-velo-accent-hover active:translate-y-0 active:scale-[0.98]"
+        className="app-no-drag inline-flex h-9 items-center gap-2 rounded-full bg-gradient-to-r from-velo-accent to-[#b45cff] px-6 text-[13px] font-semibold text-white shadow-[0_8px_26px_-8px_var(--color-velo-accent)] transition-all duration-200 hover:-translate-y-px hover:brightness-110 active:translate-y-0 active:scale-[0.98] aria-pressed:ring-2 aria-pressed:ring-white/30"
       >
-        <DownloadIcon size={18} />
+        <DownloadIcon size={16} />
         Download
       </button>
 

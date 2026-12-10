@@ -75,4 +75,5 @@ export function registerBrowserHandlers(hub: WindowHub): void {
   ipcMain.on(IpcChannels.browserGoForward, (event) => tabsOf(event)?.goForward())
   ipcMain.on(IpcChannels.browserReload, (event) => tabsOf(event)?.reload())
   ipcMain.on(IpcChannels.browserStop, (event) => tabsOf(event)?.stop())
+  ipcMain.on(IpcChannels.browserShowStartPage, (event) => tabsOf(event)?.showStartPage())
 }

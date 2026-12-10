@@ -25,6 +25,7 @@ export function Toolbar() {
   const loading = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.loading ?? false)
   const crashed = useTabsStore((state) => state.tabs.find((tab) => tab.id === state.activeTabId)?.crashed ?? false)
   const homePage = useSettingsStore((state) => state.homePage)
+  const homeButton = useSettingsStore((state) => state.homeButton)
   const detectionOpen = useUiStore((state) => state.detectionOpen)
   const detectionMode = useUiStore((state) => state.detectionMode)
   const toggleAudioDetection = useUiStore((state) => state.toggleAudioDetection)
@@ -58,7 +59,7 @@ export function Toolbar() {
   }
 
   return (
-    <div className="flex h-12 shrink-0 items-center gap-1.5 border-b border-velo-border bg-velo-bg px-3">
+    <div className="flex h-11 shrink-0 items-center gap-1 border-b border-velo-border/70 bg-velo-surface px-2.5">
       <IconButton label="Back" onClick={() => window.velo.browser.goBack()} disabled={!hasPage || !canGoBack}>
         <ArrowLeftIcon />
       </IconButton>
@@ -76,9 +77,10 @@ export function Toolbar() {
         <StopIcon />
       </IconButton>
       <IconButton
-        label="Home"
+        label={homeButton === 'custom' ? `Home (${homePage})` : 'Home: VELO start page'}
         onClick={() => {
-          window.velo.browser.navigate(homePage)
+          if (homeButton === 'custom') window.velo.browser.navigate(homePage)
+          else window.velo.browser.showStartPage()
           setView('browser')
         }}
         disabled={activeTabId === null}
@@ -86,8 +88,8 @@ export function Toolbar() {
         <HomeIcon />
       </IconButton>
 
-      <label className="mx-2 flex h-9 min-w-0 flex-1 items-center gap-2.5 rounded-xl border border-velo-border bg-velo-card px-3 text-velo-muted transition-colors focus-within:border-velo-accent focus-within:text-velo-text">
-        <SearchIcon size={16} className="shrink-0" />
+      <label className="mx-3 flex h-8 min-w-0 flex-1 items-center gap-2.5 rounded-full border border-transparent bg-velo-bg/70 px-3.5 text-velo-muted transition-all focus-within:border-velo-accent/70 focus-within:bg-velo-bg focus-within:text-velo-text focus-within:shadow-[0_0_0_3px_rgb(122_92_255/0.18)]">
+        <SearchIcon size={15} className="shrink-0" />
         <input
           ref={addressInputRef}
           id="address-bar"
@@ -105,10 +107,11 @@ export function Toolbar() {
               event.currentTarget.blur()
             }
           }}
-          className="min-w-0 flex-1 bg-transparent text-sm text-velo-text outline-none select-text placeholder:text-velo-muted"
+          className="min-w-0 flex-1 bg-transparent text-[13px] text-velo-text outline-none select-text placeholder:text-velo-muted"
         />
       </label>
 
+      <span className="mx-1 h-5 w-px bg-velo-border" aria-hidden="true" />
       <IconButton label="Media detection" active={detectionOpen && detectionMode === 'video'} onClick={toggleDetection}>
         <FilmIcon />
       </IconButton>

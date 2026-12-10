@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import './styles/index.css'
+import './lib/theme'
 import App from './App'
 import { AppMenuPanel } from './components/appMenu/AppMenuPanel'
 import { DetectionPopout } from './components/DetectionPopout'

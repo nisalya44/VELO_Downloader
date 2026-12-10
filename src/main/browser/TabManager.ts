@@ -414,6 +414,31 @@ export class TabManager {
     this.activeContents()?.stop()
   }
 
+  /**
+   * Returns a tab to VELO's start page: its website is closed (with its back/forward history)
+   * and the tab shows the start page, just like a new tab.
+   */
+  showStartPage(tabId: string = this.activeId): void {
+    const record = this.tabs.get(tabId)
+    if (this.disposed || !record) return
+    if (this.fullscreenTabId === tabId) {
+      this.fullscreenTabId = null
+      this.host.setFullScreen(false)
+    }
+    this.destroyView(record)
+    this.html5MediaDetector.closeTab(tabId)
+    this.mediaDetection.closeTab(tabId)
+    this.mediaDetection.registerTab(tabId)
+    const mediaSnapshot = this.mediaDetection.getSnapshot(tabId)
+    if (mediaSnapshot) this.host.sendToUi({ type: 'media-state', snapshot: mediaSnapshot })
+    record.title = ''
+    record.url = ''
+    record.faviconUrl = null
+    record.crashed = false
+    this.applyLayout()
+    this.scheduleEmit()
+  }
+
   /** Called by the session when a page tries to download a file. Phase 3 refuses; Phase 5 will accept. */
   /** Adds a sanitized network-media observation to its owning browser tab. */
   handleMediaRequest(
@@ -609,6 +634,8 @@ export class TabManager {
       }
     })
     view.setBackgroundColor('#FFFFFF')
+    // Round the website's corners so it sits inside VELO's rounded stage.
+    view.setBorderRadius(12)
     view.setVisible(false)
     record.view = view
     this.wireContents(record, view)

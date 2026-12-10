@@ -11,11 +11,12 @@ import { VeloMark } from './VeloMark'
  */
 export function TitleBar() {
   return (
-    <header className="velo-titlebar app-drag flex h-10 shrink-0 items-center border-b border-velo-border bg-velo-bg pr-[140px] pl-3">
-      <div className="flex shrink-0 items-center gap-2.5 pr-4">
-        <VeloMark />
-        <span className="text-[13px] font-semibold tracking-[0.22em] text-velo-text">VELO</span>
+    <header className="velo-titlebar app-drag flex h-10 shrink-0 items-center pr-[140px] pl-2">
+      {/* Sits directly above the side rail, so the logo and the rail read as one column. */}
+      <div className="flex w-12 shrink-0 items-center justify-center" title="VELO">
+        <VeloMark size={22} />
       </div>
+      <div className="w-2 shrink-0" />
       <TabStrip />
       <div className="h-full min-w-4 flex-1" />
       {isIncognitoWindow ? (

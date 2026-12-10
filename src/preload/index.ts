@@ -24,6 +24,7 @@ const browser: BrowserApi = {
   goForward: () => ipcRenderer.send(IpcChannels.browserGoForward),
   reload: () => ipcRenderer.send(IpcChannels.browserReload),
   stop: () => ipcRenderer.send(IpcChannels.browserStop),
+  showStartPage: () => ipcRenderer.send(IpcChannels.browserShowStartPage),
   onEvent: (listener) => {
     // The event object is never handed to the page; only the payload the main process sent.
     const handler = (_event: IpcRendererEvent, payload: BrowserEvent): void => listener(payload)
@@ -92,7 +93,8 @@ const images: ImagesApi = {
 const settings: SettingsApi = {
   getDownloadFolder: () => ipcRenderer.invoke(IpcChannels.settingsGetDownloadFolder),
   chooseDownloadFolder: () => ipcRenderer.invoke(IpcChannels.settingsChooseDownloadFolder),
-  resetDownloadFolder: () => ipcRenderer.invoke(IpcChannels.settingsResetDownloadFolder)
+  resetDownloadFolder: () => ipcRenderer.invoke(IpcChannels.settingsResetDownloadFolder),
+  setTheme: (theme) => ipcRenderer.send(IpcChannels.settingsSetTheme, theme)
 }
 
 const history: HistoryApi = {

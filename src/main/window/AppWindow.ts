@@ -22,9 +22,10 @@ import { createUiTrustPolicy, type UiTrustPolicy } from './UiTrustPolicy'
 /** Set to false to fall back to the standard Windows title bar. */
 const CUSTOM_TITLE_BAR = true
 const TITLE_BAR_HEIGHT = 40
-const BACKGROUND = '#0A0A0F'
+const BACKGROUND = '#0C0B1A'
 /** Incognito windows use the darker "night" palette; this matches --color-velo-bg there. */
 const INCOGNITO_BACKGROUND = '#08070B'
+const LIGHT_BACKGROUND = '#ECEBF5'
 const SHOW_FALLBACK_MS = 5000
 const MAX_RECOVERIES = 3
 
@@ -134,6 +135,23 @@ export class AppWindow {
 
     this.hardenUiContents()
     this.wireWindowEvents()
+  }
+
+  /**
+   * Matches the window frame and caption buttons to VELO's theme. Incognito always stays dark.
+   */
+  applyTheme(dark: boolean): void {
+    if (this.disposed || this.incognito) return
+    const background = dark ? BACKGROUND : LIGHT_BACKGROUND
+    try {
+      this.win.setBackgroundColor(background)
+      if (!this.uiView.webContents.isDestroyed()) this.uiView.setBackgroundColor(background)
+      if (CUSTOM_TITLE_BAR) {
+        this.win.setTitleBarOverlay({ color: background, symbolColor: dark ? '#A1A1B5' : '#4A4766', height: TITLE_BAR_HEIGHT })
+      }
+    } catch {
+      // The window is closing.
+    }
   }
 
   /** Loads the UI and shows the window once it has painted. */

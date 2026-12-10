@@ -105,13 +105,14 @@ export default function App() {
   useShortcuts()
 
   return (
-    <div className="flex h-full flex-col bg-velo-bg">
+    <div className="velo-frame flex h-full flex-col">
       <TitleBar />
 
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 gap-2 px-2">
         <SideRail />
 
-        <div className="flex min-w-0 flex-1 flex-col">
+        {/* The stage: one rounded panel holding the toolbar and the page, like a sheet laid on the frame. */}
+        <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-2xl border border-velo-border bg-velo-surface shadow-[0_20px_60px_-20px_rgb(0_0_0/0.7)]">
           {isBrowser ? <Toolbar /> : null}
 
           {/* The page slot stays mounted (hidden) on other pages so its bounds are always reported. */}
@@ -121,13 +122,12 @@ export default function App() {
           </div>
 
           {isBrowser ? null : (
-            <section className="min-h-0 flex-1 overflow-y-auto bg-velo-bg">{renderPage(view)}</section>
+            <section className="min-h-0 flex-1 overflow-y-auto bg-velo-surface">{renderPage(view)}</section>
           )}
         </div>
       </div>
 
       <BottomBar />
-
     </div>
   )
 }

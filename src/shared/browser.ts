@@ -57,6 +57,8 @@ export interface BrowserApi {
   goForward(): void
   reload(): void
   stop(): void
+  /** Returns the active tab to VELO's start page, closing its website. */
+  showStartPage(): void
   /** Subscribes to browser events. Returns an unsubscribe function. */
   onEvent(listener: (event: BrowserEvent) => void): () => void
 }

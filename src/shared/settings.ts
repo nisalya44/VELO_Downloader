@@ -1,3 +1,6 @@
+/** System follows Windows; the choice also sets the colour scheme websites see. */
+export type ThemeChoice = 'system' | 'dark' | 'light'
+
 export interface DownloadFolderView {
   /** Where new downloads are saved. */
   path: string
@@ -10,4 +13,5 @@ export interface SettingsApi {
   /** Opens the system folder picker. Returns the folder in use afterwards. */
   chooseDownloadFolder(): Promise<DownloadFolderView>
   resetDownloadFolder(): Promise<DownloadFolderView>
+  setTheme(theme: ThemeChoice): void
 }

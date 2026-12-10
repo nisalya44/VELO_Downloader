@@ -183,14 +183,21 @@ export function TabStrip() {
                   select(tab.id)
                 }
               }}
-              className={`app-no-drag group flex h-8 cursor-default items-center gap-2 rounded-lg border px-2.5 text-[12px] transition-colors ${
+              className={`app-no-drag group relative flex h-[30px] cursor-default items-center gap-2 overflow-hidden rounded-lg border pr-1.5 pl-3 text-[12px] transition-colors ${
                 tab.pinned ? 'shrink-0 justify-center' : 'w-44 min-w-[72px] shrink'
               } ${
                 active
-                  ? 'border-velo-border bg-velo-card text-velo-text'
+                  ? 'border-velo-border bg-velo-card text-velo-text shadow-[0_4px_14px_-6px_rgb(0_0_0/0.6)]'
                   : 'border-transparent text-velo-muted hover:bg-velo-surface hover:text-velo-text'
               }`}
             >
+              {/* The accent stripe marks the active tab. */}
+              <span
+                aria-hidden="true"
+                className={`absolute top-1.5 bottom-1.5 left-0 w-[3px] rounded-r-full bg-velo-accent transition-opacity ${
+                  active ? 'opacity-100' : 'opacity-0'
+                }`}
+              />
               {description.indicator === 'crashed' ? (
                 <AlertIcon size={14} className="shrink-0 text-velo-danger" />
               ) : description.indicator === 'loading' ? (
