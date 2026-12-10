@@ -150,6 +150,12 @@ export const ExternalIcon = createIcon(
     <path d="M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" />
   </>
 )
+export const ClockIcon = createIcon(
+  <>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7v5l3 2" />
+  </>
+)
 export const CheckIcon = createIcon(<path d="m5 12 5 5 9-10" />)
 export const ShieldIcon = createIcon(<path d="M12 3 5 6v6c0 4.5 3 8 7 9 4-1 7-4.5 7-9V6z" />)
 export const LockIcon = createIcon(

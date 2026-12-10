@@ -4,6 +4,7 @@ import type { DownloadsApi, DownloadItemView } from '@shared/downloads'
 import type { ExtractorApi } from '@shared/extractor'
 import type { ImagesApi } from '@shared/images'
 import type { SettingsApi } from '@shared/settings'
+import type { HistoryApi } from '@shared/history'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { VeloApi } from '@shared/types'
 
@@ -70,6 +71,12 @@ const settings: SettingsApi = {
   resetDownloadFolder: () => ipcRenderer.invoke(IpcChannels.settingsResetDownloadFolder)
 }
 
+const history: HistoryApi = {
+  list: () => ipcRenderer.invoke(IpcChannels.historyList),
+  remove: (id) => ipcRenderer.invoke(IpcChannels.historyRemove, id),
+  clear: (type) => ipcRenderer.invoke(IpcChannels.historyClear, type)
+}
+
 // The ONLY surface the UI can reach. No raw ipcRenderer is ever exposed.
 const api: VeloApi = {
   getAppInfo: () => ipcRenderer.invoke(IpcChannels.appGetInfo),
@@ -80,7 +87,8 @@ const api: VeloApi = {
   downloads,
   extractor,
   images,
-  settings
+  settings,
+  history
 }
 
 contextBridge.exposeInMainWorld('velo', api)

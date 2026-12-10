@@ -47,6 +47,9 @@ export interface TabManagerOptions {
   html5MediaDetector: Html5MediaDetector
   /** Phase 5 connects the download manager here. */
   onDownloadRequested?: (info: InterceptedDownload, tabId: string | null) => void
+  /** A tab's page address changed. Used for history. */
+  onPageVisited?: (url: string) => void
+  onPageTitled?: (url: string, title: string) => void
 }
 
 interface TabRecord {
@@ -79,6 +82,8 @@ export class TabManager {
   private readonly mediaDetection: MediaDetectionCoordinator
   private readonly html5MediaDetector: Html5MediaDetector
   private readonly onDownloadRequested: TabManagerOptions['onDownloadRequested']
+  private readonly onPageVisited: TabManagerOptions['onPageVisited']
+  private readonly onPageTitled: TabManagerOptions['onPageTitled']
   private readonly tabs = new Map<string, TabRecord>()
   private readonly unsubscribeLayout: () => void
   private activeId: string
@@ -95,6 +100,8 @@ export class TabManager {
     this.mediaDetection = options.mediaDetection
     this.html5MediaDetector = options.html5MediaDetector
     this.onDownloadRequested = options.onDownloadRequested
+    this.onPageVisited = options.onPageVisited
+    this.onPageTitled = options.onPageTitled
 
     const first = this.createRecord()
     this.tabs.set(first.id, first)
@@ -589,7 +596,12 @@ export class TabManager {
       }
     })
 
-    contents.on('page-title-updated', (_event, title) => change(() => (record.title = title)))
+    contents.on('page-title-updated', (_event, title) =>
+      change(() => {
+        record.title = title
+        this.onPageTitled?.(contents.getURL(), title)
+      })
+    )
     contents.on('page-favicon-updated', (_event, favicons) =>
       change(() => (record.faviconUrl = selectFaviconUrl(favicons)))
     )
@@ -609,10 +621,16 @@ export class TabManager {
         record.url = url
         record.crashed = false
         record.faviconUrl = null
+        this.onPageVisited?.(url)
       })
     )
     contents.on('did-navigate-in-page', (_event, url, isMainFrame) => {
-      if (isMainFrame) change(() => (record.url = url))
+      if (isMainFrame) {
+        change(() => {
+          record.url = url
+          this.onPageVisited?.(url)
+        })
+      }
     })
     contents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
       if (isMainFrame && errorCode !== ERR_ABORTED) change(() => (record.loading = false))

@@ -11,6 +11,8 @@ import type { AppWindow } from '../window/AppWindow'
 import type { TabManager } from '../browser/TabManager'
 import type { DownloadManager } from '../downloads/DownloadManager.ts'
 import type { DownloadFileManager } from '../downloads/DownloadFileManager.ts'
+import type { HistoryStore } from '../history/HistoryStore.ts'
+import { historyUrl } from '../history/historyEvents.ts'
 import { groupIntoFolder } from '../downloads/groupIntoFolder.ts'
 import {
   audioMediaCandidates,
@@ -41,7 +43,8 @@ export function registerExtractorIpcHandlers(
   tabs: TabManager,
   service: ExtractorService,
   manager: DownloadManager,
-  fileManager: DownloadFileManager
+  fileManager: DownloadFileManager,
+  history: HistoryStore
 ): void {
   ipcMain.handle(IpcChannels.extractorGetStatus, async (event): Promise<ExtractorStatus> => {
     if (!isTrustedSender(appWindow, event)) throw new Error('Untrusted IPC sender')
@@ -58,6 +61,7 @@ export function registerExtractorIpcHandlers(
 
     // Everything this page can offer: the video the browser saw playing, embedded players
     // (a trailer, say), and the page itself. All are checked and listed, longest first.
+    history.add('activity', 'Looked for videos on a page', historyUrl(url) ?? '', historyUrl(url))
     const detected = detectedMediaCandidates(tabs.getDetectedMediaForMainProcess(parsed.data.tabId), url)
     const embedded = embeddedPlayerCandidates(tabs.getEmbeddedFrameUrlsForMainProcess(parsed.data.tabId), url)
     const playerSeconds = tabs.getPlayerDurationForMainProcess(parsed.data.tabId)
@@ -95,6 +99,7 @@ export function registerExtractorIpcHandlers(
     const url = tabs.getPageUrlForMainProcess(parsed.data.tabId)
     if (url === null) throw new Error('Open a web page in this tab first.')
 
+    history.add('activity', 'Looked for audio on a page', historyUrl(url) ?? '', historyUrl(url))
     const detected = audioMediaCandidates(tabs.getDetectedMediaForMainProcess(parsed.data.tabId), url)
     const embedded = embeddedPlayerCandidates(tabs.getEmbeddedFrameUrlsForMainProcess(parsed.data.tabId), url)
     return service.probeAll(
@@ -111,6 +116,8 @@ export function registerExtractorIpcHandlers(
     if (!isTrustedSender(appWindow, event)) throw new Error('Untrusted IPC sender')
     const parsed = extractorProbeUrlSchema.safeParse(payload)
     if (!parsed.success) throw new Error('Enter a valid web link.')
+    const link = historyUrl(parsed.data.url)
+    if (link !== null) history.add('search', 'Checked a download link', link, link)
     return service.probe(parsed.data.url)
   })
 

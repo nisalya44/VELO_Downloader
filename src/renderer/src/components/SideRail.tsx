@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from 'react'
 import { matchesFilter } from '@shared/downloads'
 import { useDownloadsStore } from '../stores/downloadsStore'
 import { useUiStore, type AppView } from '../stores/uiStore'
-import { DownloadIcon, GlobeIcon, InfoIcon, PulseIcon, SlidersIcon } from './ui/Icons'
+import { ClockIcon, DownloadIcon, GlobeIcon, InfoIcon, PulseIcon, SlidersIcon } from './ui/Icons'
 
 interface RailButtonProps {
   view: AppView
@@ -53,6 +53,9 @@ export function SideRail() {
         </RailButton>
         <RailButton view="downloads" label="Downloads (Ctrl+J)" badge={pending}>
           <DownloadIcon />
+        </RailButton>
+        <RailButton view="history" label="History">
+          <ClockIcon />
         </RailButton>
         <RailButton view="settings" label="Settings">
           <SlidersIcon />

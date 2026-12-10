@@ -14,6 +14,9 @@ import { createDownloadRepository } from './downloads/createDownloadRepository'
 import { recoverInterruptedDownloads } from './downloads/DownloadRecovery'
 import { DownloadManager } from './downloads/DownloadManager.ts'
 import { DownloadLocation } from './downloads/DownloadLocation.ts'
+import { HistoryStore } from './history/HistoryStore.ts'
+import { createDownloadRecorder, historyUrl, recordVisit } from './history/historyEvents.ts'
+import { registerHistoryIpcHandlers } from './ipc/registerHistoryHandlers.ts'
 import { registerSettingsIpcHandlers } from './ipc/registerSettingsHandlers.ts'
 import { createHttpDownloadExecutor } from './downloads/HttpDownloadExecutor.ts'
 import { createFallbackFetch } from './downloads/fallbackFetch.ts'
@@ -61,6 +64,10 @@ async function bootstrap(): Promise<void> {
   app.setAppUserModelId('com.velo.app')
   Menu.setApplicationMenu(null)
   lockDownDefaultSession()
+
+  const history = new HistoryStore(join(app.getPath('userData'), 'history.json'))
+  shutdown.register('history-save', () => history.flush())
+  history.add('activity', 'VELO opened', '')
 
   const vault = await SafeStorageDownloadSecretVault.create()
   const downloadDirectory = join(app.getPath('userData'), 'downloads')
@@ -172,6 +179,7 @@ async function bootstrap(): Promise<void> {
   })
   downloadManager = manager
   await manager.initialize()
+  manager.subscribe(createDownloadRecorder(history, manager.list()))
 
   appWindow = new AppWindow(() => app.quit(), () => quitReady)
 
@@ -202,7 +210,12 @@ async function bootstrap(): Promise<void> {
     layout: appWindow.layout,
     session: browserSession,
     mediaDetection,
-    html5MediaDetector
+    html5MediaDetector,
+    onPageVisited: (url) => recordVisit(history, url),
+    onPageTitled: (url, title) => {
+      const safe = historyUrl(url)
+      if (safe !== null) history.retitle(safe, title)
+    }
   })
 
   shutdown.register('browser-tabs', () => tabManager?.disposeAll())
@@ -212,9 +225,10 @@ async function bootstrap(): Promise<void> {
   registerIpcHandlers(appWindow)
   registerBrowserHandlers(appWindow, tabManager)
   registerDownloadIpcHandlers(appWindow, manager, mediaDetection, downloadFileManager)
-  registerExtractorIpcHandlers(appWindow, tabManager, extractorService, manager, downloadFileManager)
-  registerImageIpcHandlers(appWindow, tabManager, imageService, manager, downloadFileManager)
-  registerSettingsIpcHandlers(appWindow, downloadLocation)
+  registerExtractorIpcHandlers(appWindow, tabManager, extractorService, manager, downloadFileManager, history)
+  registerImageIpcHandlers(appWindow, tabManager, imageService, manager, downloadFileManager, history)
+  registerSettingsIpcHandlers(appWindow, downloadLocation, history)
+  registerHistoryIpcHandlers(appWindow, history)
   appWindow.open()
 }
 
