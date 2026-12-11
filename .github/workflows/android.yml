@@ -1,4 +1,6 @@
+
 name: Build VELO Android APK
+
 on:
   workflow_dispatch:
   push:
@@ -7,38 +9,52 @@ on:
       - '.github/workflows/android.yml'
   release:
     types: [published]
+
 permissions:
   contents: write
+
 jobs:
   build:
     # Runs for Android changes, by hand, and for releases whose tag starts with "android" (desktop releases are ignored).
     if: github.event_name != 'release' || startsWith(github.event.release.tag_name, 'android')
     runs-on: ubuntu-latest
+
     defaults:
       run:
         working-directory: android
+
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
+
       - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-34 build-tools;34.0.0'
+
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
+
       - name: Create the signing key
         run: |
           mkdir -p ~/.android
           keytool -genkey -v -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+
       - name: Build the APK
         run: gradle :app:assembleRelease --no-daemon --stacktrace
+
       - name: Name the APK
         run: cp app/build/outputs/apk/release/app-release.apk VELO-Android.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: VELO-Android-APK
           path: android/VELO-Android.apk
+
       - name: Attach the APK to the Android release
         if: github.event_name == 'release'
         env:
