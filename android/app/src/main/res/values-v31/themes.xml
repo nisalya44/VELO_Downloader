@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.Velo" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@color/velo_bg</item>
+        <item name="android:statusBarColor">@color/velo_bg</item>
+        <item name="android:navigationBarColor">@color/velo_bg</item>
+        <item name="android:colorAccent">@color/velo_accent</item>
+        <item name="android:windowDrawsSystemBarBackgrounds">true</item>
+        <item name="android:forceDarkAllowed">false</item>
+        <item name="android:windowSplashScreenBackground">@color/velo_bg</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_icon</item>
+    </style>
+</resources>
