@@ -1,3 +1,4 @@
+import { THUMBNAIL_UNCHANGED } from '../../shared/downloads'
 import {
   app,
   BaseWindow,
@@ -84,6 +85,7 @@ export class AppWindow {
   private showTimer: NodeJS.Timeout | null = null
   private recoveries = 0
   private disposed = false
+  private readonly sentThumbnails = new Map<string, string>()
 
   constructor(onClosed: () => void, canClose: () => boolean = () => true, options: AppWindowOptions = {}) {
     this.onClosed = onClosed
@@ -260,7 +262,17 @@ export class AppWindow {
   sendDownloadItems(items: DownloadItemView[]): void {
     const contents = this.uiView.webContents
     if (!this.disposed && !contents.isDestroyed()) {
-      contents.send(IpcChannels.downloadsChanged, items)
+      const ids = new Set<string>()
+      const slim = items.map((item) => {
+        ids.add(item.id)
+        const thumb = item.thumbnailUrl
+        if (thumb === null || thumb === '') return item
+        if (this.sentThumbnails.get(item.id) === thumb) return { ...item, thumbnailUrl: THUMBNAIL_UNCHANGED }
+        this.sentThumbnails.set(item.id, thumb)
+        return item
+      })
+      for (const id of this.sentThumbnails.keys()) if (!ids.has(id)) this.sentThumbnails.delete(id)
+      contents.send(IpcChannels.downloadsChanged, slim)
     }
   }
 

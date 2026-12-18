@@ -16,7 +16,7 @@ const FILTERS: ReadonlyArray<{ id: Filter; label: string }> = [
 
 const ICONS = { visit: GlobeIcon, search: SearchIcon, download: DownloadIcon, activity: PulseIcon }
 const PAGE_SIZE = 200
-const REFRESH_MS = 3000
+const REFRESH_MS = 8000
 
 const buttonClass =
   'app-no-drag h-9 rounded-lg border border-velo-border bg-velo-card px-4 text-sm text-velo-text transition-colors enabled:hover:border-velo-accent disabled:cursor-not-allowed disabled:opacity-40'

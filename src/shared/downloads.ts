@@ -91,6 +91,7 @@ export interface DownloadItemView {
   folderName: string | null
   /** Full path of that folder; null until the download has started. */
   location: string | null
+  /** Main sends THUMBNAIL_UNCHANGED instead of a repeated image; the UI store restores the last one. */
   thumbnailUrl: string | null
   /** For example "1080p". Null when unknown - never invented. */
   resolution: string | null
@@ -239,3 +240,6 @@ export interface DownloadsApi {
   performBulkAction(action: BulkDownloadAction): Promise<BulkDownloadResult>
   onItemsChanged(listener: (items: DownloadItemView[]) => void): () => void
 }
+
+/** Placeholder for a thumbnail the UI already has, so big embedded images are not re-sent every update. */
+export const THUMBNAIL_UNCHANGED = '@unchanged'

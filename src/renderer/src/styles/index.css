@@ -345,3 +345,28 @@ html.velo-idle .velo-flow-wide,
 html.velo-idle .velo-flow-thin {
   animation-play-state: paused;
 }
+
+/* Lite mode for weak PCs: nothing animated, no live blur, fewer repaints. */
+html.velo-lite .velo-flow-wide,
+html.velo-lite .velo-flow-thin {
+  animation: none;
+  will-change: auto;
+}
+html.velo-lite .velo-grain {
+  display: none;
+}
+html.velo-lite .velo-glass,
+html.velo-lite .backdrop-blur-sm {
+  backdrop-filter: none;
+  background: rgb(30 26 60 / 0.72);
+}
+html.velo-lite .velo-glass-hover {
+  transition: none;
+}
+html.velo-lite .velo-glass-hover:hover {
+  transform: none;
+}
+html.velo-lite .animate-pulse,
+html.velo-lite .animate-spin {
+  animation-duration: 2s;
+}
