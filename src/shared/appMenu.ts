@@ -9,6 +9,7 @@ export const appMenuCommands = [
   'downloads',
   'delete-browsing-data',
   'settings',
+  'feature-guide',
   'exit'
 ] as const
 

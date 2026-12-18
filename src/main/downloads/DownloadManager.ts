@@ -148,6 +148,8 @@ export class DownloadManager {
   private shuttingDown = false
   private shutdownPromise: Promise<void> | null = null
   private pumping = false
+  private emitTimer: ReturnType<typeof setTimeout> | null = null
+  private lastEmitAt = 0
   private readonly repository: DownloadRepository
   private readonly executor: DownloadExecutor
   /** While this says no, queued downloads wait. Set by the download schedule. */
@@ -622,7 +624,7 @@ export class DownloadManager {
       })
     }
     await this.persist(next)
-    this.emit()
+    this.emitThrottled()
   }
 
   private async stopActive(id: string, reason: Exclude<DownloadStopReason, 'shutdown'>): Promise<void> {
@@ -678,7 +680,27 @@ export class DownloadManager {
     }
   }
 
+  /** Progress ticks are batched so the UI gets at most ~4 updates a second. */
+  private emitThrottled(): void {
+    if (this.emitTimer !== null) return
+    const wait = Math.max(0, 250 - (Date.now() - this.lastEmitAt))
+    if (wait === 0) {
+      this.emit()
+      return
+    }
+    this.emitTimer = setTimeout(() => {
+      this.emitTimer = null
+      this.emit()
+    }, wait)
+    this.emitTimer.unref?.()
+  }
+
   private emit(): void {
+    if (this.emitTimer !== null) {
+      clearTimeout(this.emitTimer)
+      this.emitTimer = null
+    }
+    this.lastEmitAt = Date.now()
     if (this.listeners.size === 0 || !this.initialized) return
     const snapshot = this.list()
     for (const listener of this.listeners) {

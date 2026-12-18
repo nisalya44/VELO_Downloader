@@ -52,8 +52,8 @@ interface SelectedResponse {
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 const DEFAULT_MAX_REDIRECTS = 10
-const DEFAULT_CHECKPOINT_BYTES = 256 * 1024
-const DEFAULT_CHECKPOINT_INTERVAL_MS = 500
+const DEFAULT_CHECKPOINT_BYTES = 16 * 1024 * 1024
+const DEFAULT_CHECKPOINT_INTERVAL_MS = 1000
 
 /**
  * Creates a direct HTTP/HTTPS download executor for DownloadManager.

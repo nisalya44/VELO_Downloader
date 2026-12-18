@@ -113,13 +113,15 @@ export class SqliteDownloadRepository implements DownloadRepository {
 
   private readonly database: DatabaseSync
   private readonly vault: DownloadSecretVault
+  /** Encrypting the URL is a slow OS call; progress saves reuse the last result. */
+  private readonly encryptedUrls = new Map<string, { url: string; encrypted: string }>()
 
   constructor(database: DatabaseSync, vault: DownloadSecretVault) {
     this.database = database
     this.vault = vault
     this.database.exec(`
       PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = FULL;
+      PRAGMA synchronous = NORMAL;
       PRAGMA foreign_keys = ON;
       PRAGMA busy_timeout = 5000;
       PRAGMA secure_delete = ON;
@@ -202,7 +204,14 @@ export class SqliteDownloadRepository implements DownloadRepository {
     assertRecord(record)
 
     return this.enqueue(async () => {
-      const encryptedUrl = await this.vault.encrypt(record.sourceUrl)
+      const cached = this.encryptedUrls.get(record.id)
+      let encryptedUrl: string
+      if (cached && cached.url === record.sourceUrl) {
+        encryptedUrl = cached.encrypted
+      } else {
+        encryptedUrl = await this.vault.encrypt(record.sourceUrl)
+        this.encryptedUrls.set(record.id, { url: record.sourceUrl, encrypted: encryptedUrl })
+      }
 
       this.database.prepare(`
         INSERT INTO downloads (${COLUMNS})
@@ -258,6 +267,7 @@ export class SqliteDownloadRepository implements DownloadRepository {
       this.database
         .prepare('DELETE FROM downloads WHERE id = ?')
         .run(id)
+      this.encryptedUrls.delete(id)
     })
   }
 

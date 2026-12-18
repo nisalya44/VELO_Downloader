@@ -43,6 +43,24 @@ function renderPage(view: Exclude<AppView, 'browser'>): ReactNode {
  * While VELO's UI has focus, commands are sent to the main process.
  * Website-focused shortcuts are handled separately by the main process.
  */
+/** Pauses the decorative animations while the window is hidden or minimised. */
+function useIdlePause(): void {
+  useEffect(() => {
+    const update = (): void => {
+      document.documentElement.classList.toggle('velo-idle', document.hidden || !document.hasFocus())
+    }
+    update()
+    document.addEventListener('visibilitychange', update)
+    window.addEventListener('blur', update)
+    window.addEventListener('focus', update)
+    return () => {
+      document.removeEventListener('visibilitychange', update)
+      window.removeEventListener('blur', update)
+      window.removeEventListener('focus', update)
+    }
+  }, [])
+}
+
 function useShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -103,6 +121,7 @@ export default function App() {
   useDownloadsBridge()
   useScheduleBridge()
   useShortcuts()
+  useIdlePause()
 
   return (
     <div className="velo-frame flex h-full flex-col">

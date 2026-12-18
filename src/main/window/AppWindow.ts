@@ -260,7 +260,7 @@ export class AppWindow {
   sendDownloadItems(items: DownloadItemView[]): void {
     const contents = this.uiView.webContents
     if (!this.disposed && !contents.isDestroyed()) {
-      contents.send(IpcChannels.downloadsChanged, items.map((item) => ({ ...item })))
+      contents.send(IpcChannels.downloadsChanged, items)
     }
   }
 

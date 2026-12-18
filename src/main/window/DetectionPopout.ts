@@ -8,6 +8,7 @@ import {
 import { detectionPopoutHash, type DetectionMode } from '@shared/detection'
 import { computePopoutBounds, POPOUT_MIN_HEIGHT, POPOUT_MIN_WIDTH } from './detectionPopoutBounds'
 import type { UiTrustPolicy } from './UiTrustPolicy'
+import { veloIcon } from '../branding'
 
 const TITLE_BAR_HEIGHT = 40
 const SHOW_FALLBACK_MS = 3000
@@ -45,6 +46,7 @@ export class DetectionPopout {
     this.win = new BaseWindow({
       parent: options.parent,
       title: options.title,
+      icon: veloIcon(),
       ...computePopoutBounds(parentBounds, workArea),
       minWidth: POPOUT_MIN_WIDTH,
       minHeight: POPOUT_MIN_HEIGHT,

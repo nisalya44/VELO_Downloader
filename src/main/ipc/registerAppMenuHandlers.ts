@@ -2,6 +2,7 @@ import { app, ipcMain, type IpcMainEvent } from 'electron'
 import { appMenuAnchorSchema, appMenuCommandSchema, type AppMenuCommand } from '@shared/appMenu'
 import { IpcChannels } from '@shared/ipc-channels'
 import type { WindowContext, WindowHub } from '../window/WindowHub'
+import { showWelcome } from '../welcome/firstRun'
 
 /**
  * The three-dots VELO menu. A window's UI may open or close its own menu and run its entries (for
@@ -63,6 +64,9 @@ function runCommand(command: AppMenuCommand, context: WindowContext, hub: Window
     case 'settings':
       window.focusUi()
       window.sendToUi({ type: 'command', command: 'open-settings' })
+      return
+    case 'feature-guide':
+      showWelcome()
       return
     case 'exit':
       // Exit closes all of VELO, through the normal shutdown path so downloads and storage close safely.

@@ -69,6 +69,13 @@ const ExitIcon = () => (
   </MenuIcon>
 )
 
+const GuideIcon = () => (
+  <MenuIcon>
+    <path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14l-4-3H6a2 2 0 0 1-2-2z" />
+    <path d="M8 8h8M8 12h5" />
+  </MenuIcon>
+)
+
 const TILES: { command: AppMenuCommand; label: string; icon: ReactNode; shortcut: string }[] = [
   { command: 'new-tab', label: 'New tab', icon: <NewTabIcon />, shortcut: 'Ctrl+T' },
   { command: 'new-window', label: 'New window', icon: <NewWindowIcon />, shortcut: 'Ctrl+N' },
@@ -78,7 +85,8 @@ const TILES: { command: AppMenuCommand; label: string; icon: ReactNode; shortcut
 const ROWS: { command: AppMenuCommand; label: string; shortcut: string; icon: ReactNode }[] = [
   { command: 'history', label: 'History', shortcut: 'Ctrl+H', icon: <HistoryIcon /> },
   { command: 'downloads', label: 'Downloads', shortcut: 'Ctrl+J', icon: <DownloadIcon /> },
-  { command: 'delete-browsing-data', label: 'Delete browsing data', shortcut: 'Ctrl+Shift+Del', icon: <TrashIcon /> }
+  { command: 'delete-browsing-data', label: 'Delete browsing data', shortcut: 'Ctrl+Shift+Del', icon: <TrashIcon /> },
+  { command: 'feature-guide', label: 'Welcome & feature guide', shortcut: '', icon: <GuideIcon /> }
 ]
 
 /**
