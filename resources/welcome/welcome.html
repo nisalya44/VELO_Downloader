@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; script-src 'self'" />
+<title>Welcome to VELO</title>
+<style>
+  :root { --bg:#0C0B1A; --card:#16152B; --line:#2A2850; --text:#EDEBFA; --muted:#A1A1B5; --a:#7B68EE; --b:#22D3EE; }
+  * { box-sizing:border-box; margin:0; }
+  html,body { height:100%; }
+  body { background:radial-gradient(900px 500px at 50% -10%, #2A2170 0%, transparent 60%), var(--bg); color:var(--text);
+         font-family:"Segoe UI",system-ui,sans-serif; display:flex; flex-direction:column; overflow:hidden; }
+  main { flex:1; overflow-y:auto; padding:18px 36px 10px; }
+  main::-webkit-scrollbar { width:8px } main::-webkit-scrollbar-thumb { background:#2A2850; border-radius:8px }
+  .hero { text-align:center; margin-bottom:14px; }
+  .logo { width:64px; height:64px; border-radius:17px; box-shadow:0 0 0 0 rgba(123,104,238,.6); animation:pulse 2.8s ease-out infinite; }
+  h1 { font-size:30px; margin-top:10px; letter-spacing:.3px;
+       background:linear-gradient(90deg,#fff,var(--a) 55%,var(--b)); -webkit-background-clip:text; background-clip:text; color:transparent; }
+  .hero p { color:var(--muted); margin-top:6px; font-size:15px; }
+  .grid { display:grid; grid-template-columns:repeat(3,1fr); gap:12px; }
+  .card { background:linear-gradient(180deg,var(--card),#121126); border:1px solid var(--line); border-radius:14px; padding:11px 13px 12px;
+          opacity:0; transform:translateY(10px); animation:in .5s ease forwards; transition:transform .18s, border-color .18s, box-shadow .18s; }
+  .card:hover { transform:translateY(-3px); border-color:var(--a); box-shadow:0 8px 24px rgba(123,104,238,.25); }
+  .ic { width:36px; height:36px; border-radius:10px; display:grid; place-items:center; margin-bottom:7px;
+        background:linear-gradient(135deg,var(--a),var(--b)); }
+  .ic svg { width:20px; height:20px; stroke:#0C0B1A; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+  .card h2 { font-size:14.5px; margin-bottom:4px; }
+  .card p { font-size:12.5px; line-height:1.45; color:var(--muted); }
+  footer { padding:10px 36px 12px; border-top:1px solid var(--line); background:rgba(12,11,26,.85); display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+  button { font:inherit; font-weight:600; border-radius:10px; padding:10px 18px; cursor:pointer; border:1px solid var(--line); color:var(--text); background:#1C1B38; }
+  button:hover:not(:disabled) { border-color:var(--a); }
+  button:disabled { opacity:.6; cursor:default; }
+  button.primary { background:linear-gradient(135deg,var(--a),#5B8DEF); border:0; color:#fff; margin-left:auto; }
+  #status { color:var(--b); font-size:12.5px; flex-basis:100%; min-height:16px; }
+  .hint { color:var(--muted); font-size:12px; flex-basis:100%; }
+  @keyframes in { to { opacity:1; transform:none } }
+  @keyframes pulse { 70% { box-shadow:0 0 0 22px rgba(123,104,238,0) } 100% { box-shadow:0 0 0 0 rgba(123,104,238,0) } }
+  @media (max-width:760px) { .grid { grid-template-columns:repeat(2,1fr) } }
+  @media (prefers-reduced-motion:reduce) { .card { animation:none; opacity:1; transform:none } .logo { animation:none } }
+</style>
+</head>
+<body>
+<main>
+  <div class="hero">
+    <img class="logo" src="logo.png" alt="VELO logo" />
+    <h1>Welcome to VELO</h1>
+    <p>Your browser and download manager in one. Here is what VELO can do for you.</p>
+  </div>
+  <div class="grid">
+    <div class="card" style="animation-delay:.05s"><div class="ic"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg></div><h2>Browse your way</h2><p>Tabs, extra windows and a private Incognito window, all inside VELO.</p></div>
+    <div class="card" style="animation-delay:.1s"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="3"/><path d="M10 9.5v5l4.5-2.5z"/></svg></div><h2>Video detection</h2><p>Finds the videos on a page. Pick the quality and format you want, then save.</p></div>
+    <div class="card" style="animation-delay:.15s"><div class="ic"><svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="7" cy="18" r="2.5"/><circle cx="17" cy="16" r="2.5"/></svg></div><h2>Audio detection</h2><p>Spots audio on a page, or saves the sound of a video as MP3.</p></div>
+    <div class="card" style="animation-delay:.2s"><div class="ic"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.8"/><path d="M21 16l-5-5-8 8"/></svg></div><h2>Image detection</h2><p>Lists every picture on the page. Download them in the quality you prefer.</p></div>
+    <div class="card" style="animation-delay:.25s"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 11l5 5 5-5M4 20h16"/></svg></div><h2>Downloads that keep going</h2><p>If one download method fails, VELO tries the next on its own. Paused or failed downloads can be resumed or retried.</p></div>
+    <div class="card" style="animation-delay:.3s"><div class="ic"><svg viewBox="0 0 24 24"><path d="M5 4h4v16H5zM15 4h4v16h-4z"/></svg></div><h2>Easy download manager</h2><p>Pause all, resume all, retry all, delete unfinished, filter your list, or start downloads later.</p></div>
+    <div class="card" style="animation-delay:.35s"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 6h12M4 12h12M4 18h8M19 15v6M16 18h6"/></svg></div><h2>Playlists, captions &amp; covers</h2><p>Choose items from a playlist and save subtitles and thumbnails with them.</p></div>
+    <div class="card" style="animation-delay:.4s"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M9 12l2 2 4-4"/></svg></div><h2>Ads kept apart</h2><p>Likely ads are listed separately so they do not mix with the real videos.</p></div>
+    <div class="card" style="animation-delay:.45s"><div class="ic"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg></div><h2>Yours to control</h2><p>Choose your download folder, organise into subfolders, clear history, sign in with Google.</p></div>
+  </div>
+</main>
+<footer>
+  <button id="guide" type="button">Download feature guide (PDF)</button>
+  <button id="start" class="primary" type="button">Get started</button>
+  <div id="status" role="status"></div>
+  <div class="hint">This window only opens by itself the first time. You can open it again anytime from the VELO menu: Welcome &amp; feature guide.</div>
+</footer>
+<script src="welcome.js"></script>
+</body>
+</html>

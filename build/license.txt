@@ -1,0 +1,24 @@
+VELO END-USER LICENSE AGREEMENT
+
+Please read this agreement carefully. By installing or using VELO you agree to it. If you do not agree, do not install VELO.
+
+1. LICENSE
+You may install and use VELO on your own computers for personal or internal use.
+
+2. YOUR RESPONSIBILITY FOR CONTENT
+VELO is a browser and download manager. You are responsible for what you download. Only download content that you own, that is in the public domain, or that you have permission or a legal right to save. Respect copyright laws, the terms of the websites you visit, and the laws of your country.
+
+3. THIRD-PARTY COMPONENTS
+During installation VELO downloads open-source tools (yt-dlp, FFmpeg and Deno) from their official project pages. These tools are licensed by their own authors under their own licenses.
+
+4. PRIVACY
+VELO stores your history, settings and downloads on your own computer. If you choose to sign in with Google, sign-in is handled by Google under Google's terms.
+
+5. NO WARRANTY
+VELO is provided "as is", without warranty of any kind. Websites change often, so downloading from a particular site may stop working at any time.
+
+6. LIMITATION OF LIABILITY
+To the fullest extent permitted by law, the authors of VELO are not liable for any damages or losses arising from the use of, or inability to use, VELO.
+
+7. CHANGES
+This agreement may be updated with new versions of VELO.

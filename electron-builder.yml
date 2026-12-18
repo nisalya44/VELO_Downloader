@@ -1,0 +1,49 @@
+# VELO installer configuration (Windows 10/11, 64-bit).
+# The installer stays small: yt-dlp, FFmpeg and Deno are NOT bundled. build/installer.nsh
+# downloads them while the installer runs.
+appId: com.velo.app            # must match app.setAppUserModelId() so the taskbar and toasts show VELO
+productName: VELO
+copyright: VELO
+directories:
+  output: release
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+asar: true
+compression: maximum
+electronLanguages: [en-US]   # drops ~50 unused language files (smaller setup)
+extraResources:
+  - from: resources/icon.png   # used at runtime for window / taskbar / notification icons
+    to: icon.png
+  - from: resources/icon.ico
+    to: icon.ico
+  - from: resources/welcome            # first-run welcome window
+    to: welcome
+  - from: resources/VELO-Feature-Guide.pdf
+    to: VELO-Feature-Guide.pdf
+  - from: build/install-components.ps1   # lets the app or user repair missing tools later
+    to: install-components.ps1
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+  artifactName: VELO-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false                      # per-user install: no admin rights needed
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: VELO
+  runAfterFinish: true                   # Finish page checkbox: open VELO now (user can untick)
+  license: build/license.txt             # agreement page: user must accept to continue
+  deleteAppDataOnUninstall: false
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  installerSidebar: build/installerSidebar.bmp
+  uninstallerSidebar: build/installerSidebar.bmp
+  installerHeader: build/installerHeader.bmp
+  include: build/installer.nsh

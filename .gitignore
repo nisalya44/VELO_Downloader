@@ -12,3 +12,6 @@ resources/bin/*
 
 # Your own Google OAuth client (see GOOGLE_SIGN_IN.md). Never commit it.
 google-oauth.json
+release/
+APPLY-VELO-SPEED.bat
+velo-website/server/node_modules/
